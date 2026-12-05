@@ -1,0 +1,98 @@
+# NeuraCPU Engine
+
+CPU-only local assistant built on llama.cpp/llama-cpp-python. It combines local document and code search with optional Web retrieval, citations, and a small model router. GPU offload is explicitly disabled.
+
+**Full specification (Japanese, with diagrams): [SPEC.md](SPEC.md)** — how the CLI, hybrid retrieval, Web search and the HTTP search server work, every option, the HTTP contract, stored files, privacy boundaries and benchmark results.
+
+![Architecture](assets/architecture.svg)
+
+## Quick start (Windows / PowerShell)
+
+```powershell
+cd NeuraCPU
+uv sync
+uv run python main.py
+```
+
+The first run downloads the default model (`qwen-3b`, Qwen2.5-3B-Instruct Q4_K_M) and the BGE-M3 embedding model into `models/`. `python cli.py` is equivalent to `python main.py`.
+
+Useful options (see SPEC.md §4.1 for all of them):
+
+```powershell
+uv run python main.py --model qwen3-4b          # compare a newer 4B model
+uv run python main.py --threads 8               # llama.cpp worker threads (not pinned to P-cores)
+uv run python main.py --source <folder-or-file> # extra local source for this run only
+uv run python main.py --project <repo>          # code-aware retrieval, tree view and /apply
+```
+
+## Local information sources
+
+`docs/` is the built-in knowledge folder and is indexed by default (it holds example documents, not project documentation). Add folders or supported files at runtime:
+
+```text
+/addsource <folder-or-file>
+/sources
+/reindex
+/removesource 1
+```
+
+Registered paths persist in `docs/sources.json` on this computer and are ignored by Git. Changed, added and removed files are detected every 30 seconds and reindexed incrementally. Supported formats include text/Markdown, HTML/XML, PDF, DOCX, XLSX/XLSM, PPTX, CSV/TSV and common source/configuration files (up to 2 MiB each). OCR is not included.
+
+## Web retrieval (opt-in)
+
+```powershell
+$env:BRAVE_SEARCH_API_KEY = "your-key"
+uv run python main.py --web
+```
+
+`--web` searches automatically for time-sensitive questions; `/web <question>` always searches. Only the search terms are sent to Brave Search; local file contents and retrieved snippets never leave the machine.
+
+## Optional components
+
+```powershell
+# CPU cross-encoder reranker (adds a 571 MB INT8 ONNX model, downloaded on first use)
+uv sync --extra rerank
+uv run python main.py --reranker
+
+# BitNet.cpp backend (build BitNet.cpp separately and prepare an I2_S model)
+uv run python main.py --backend bitnet --bitnet-root <BitNet folder> --bitnet-model <ggml-model-i2_s.gguf>
+```
+
+`NEURACPU_BITNET_ROOT` and `NEURACPU_BITNET_MODEL` can replace the two BitNet paths.
+
+## HTTP search server (for other apps)
+
+`search_server.py` exposes local document search and Web search on `127.0.0.1` without loading an LLM; the calling app writes the answer. Callers start it with this repository's virtual environment, so keep the file at the repository root and keep its options and HTTP shape compatible (SPEC.md §4.3).
+
+```powershell
+.\.venv\Scripts\python.exe search_server.py --port 18765 --cache-file index.npz --source <docs>
+```
+
+- `GET /health` -> `{"ok": true, "chunks": 25, "sources": [...], "web": "wikipedia", "index_seconds": 3.1}`
+- `POST /search {"kind": "local" | "web", "query": "...", "max_chars": 700, "top_k": 3}` -> `{"ok": true, "provider": "local", "results": [{"title", "source", "locator", "url", "text"}], "ms": 12.3}`
+
+## Repository layout
+
+| Path | Contents |
+|---|---|
+| `main.py`, `cli.py`, `search_server.py` | Entry points |
+| `neuracpu/` | Engine package (CLI, retrieval, extraction, Web search, model management, search server) |
+| `scripts/` | Evaluation, benchmarks, model download, diagram generation |
+| `experiments/` | Early prototypes kept for reference (not used by the CLI) |
+| `docs/` | Built-in example knowledge and the example evaluation set |
+| `tests/` | `uv run pytest` |
+| `assets/` | Diagrams used by SPEC.md |
+
+## Evaluation
+
+```powershell
+uv run python scripts/retrieval_eval.py --source docs --gold docs/rag_eval.example.jsonl --k 5
+uv run python scripts/rag_eval.py --source docs --gold docs/rag_eval.example.jsonl --model qwen-3b
+uv run python scripts/benchmark_models.py --models qwen-3b,qwen3-4b --threads 1,2,4,6,8,12
+```
+
+Results and findings (speed vs. Ollama, retrieval variants, answer accuracy) are summarized in SPEC.md §7.
+
+## Local state
+
+GGUF files, reranker files, NumPy indexes, registered local paths and generated benchmark results are ignored by Git. Index files contain absolute file paths, so do not share them. Web search is the only feature that sends a user-entered query outside the machine.

@@ -1,0 +1,3 @@
+{"query":"ERR_MEM_001が起きる原因と最初の対処は何ですか？","relevant_sources":["troubleshooting_playbook.md"],"expected_contains":["メモリ帯域","スレッド数"]}
+{"query":"NeuraCPUのメモリ消費上限と目標生成速度は？","relevant_sources":["company_spec.md"],"expected_contains":["10GB","30"]}
+{"query":"AI開発チームのリフレッシュ休暇は何日ですか？","relevant_sources":["company_spec.md"],"expected_contains":["15日"]}

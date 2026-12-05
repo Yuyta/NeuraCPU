@@ -1,0 +1,26 @@
+[project]
+name = "neuracpu-engine"
+version = "0.1.0"
+description = "CPU-only local assistant with local document and Web search"
+readme = "README.md"
+requires-python = ">=3.13"
+dependencies = [
+    "huggingface-hub>=2.4.0",
+    "llama-cpp-python>=0.3.37",
+    "openpyxl>=3.1.5",
+    "pypdf>=5.0.0",
+    "psutil>=6.0.0",
+    "python-docx>=1.1.2",
+    "python-pptx>=1.0.2",
+]
+
+[project.optional-dependencies]
+rerank = ["onnxruntime>=1.20", "tokenizers>=0.21"]
+
+[dependency-groups]
+dev = [
+    "pytest>=9.2.0",
+]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

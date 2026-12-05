@@ -1,0 +1,24 @@
+# Python-generated files
+__pycache__/
+*.py[oc]
+build/
+dist/
+wheels/
+*.egg-info
+
+# Virtual environments and tool caches
+.venv
+.pytest_cache/
+
+# Local model weights, indexes, user-selected paths, and generated benchmarks
+models/*.gguf
+models/reranker/
+models/fastembed/
+*.npz
+docs/sources.json
+docs/*_results.json
+docs/model_benchmark_results.json
+logs/
+models/.cache/
+# bench_speed.py / bench_qa.py の結果
+bench_*.json

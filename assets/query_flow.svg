@@ -1,0 +1,147 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="900" viewBox="0 0 1200 900" font-family="'Segoe UI','Hiragino Sans','Yu Gothic UI','Meiryo','Noto Sans JP',sans-serif">
+<defs><marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#4B5563"/></marker></defs>
+<rect x="0" y="0" width="1200" height="900" rx="16" fill="#FFFFFF"/>
+<text x="28" y="40" font-size="22" font-weight="700" fill="#111827">質問から回答まで</text>
+<text x="28" y="64" font-size="13" fill="#4B5563">A: CLI の 1 回の質問 / B: 索引づくり / C: ローカル検索の中身（search_server も同じ検索を使う）</text>
+<text x="28" y="98" font-size="15" font-weight="700" fill="#111827" text-anchor="start">A. CLI の 1 回の質問（neuracpu/cli.py）</text>
+<rect x="28" y="112" width="152" height="132" rx="10" fill="#E8F6EE" stroke="#2E9E5B" stroke-width="1.6"/>
+<text x="40" y="136" font-size="13.5" font-weight="700" fill="#111827">1. 入力</text>
+<text x="40" y="158" font-size="12" fill="#374151">/local /web /think</text>
+<text x="40" y="177" font-size="12" fill="#374151">などの接頭辞を外す</text>
+<text x="40" y="196" font-size="12" fill="#6B7280">/sources /reindex 等の</text>
+<text x="40" y="215" font-size="12" fill="#6B7280">管理コマンドは即実行</text>
+<rect x="193" y="112" width="152" height="132" rx="10" fill="#E8F6EE" stroke="#2E9E5B" stroke-width="1.6"/>
+<text x="205" y="136" font-size="13.5" font-weight="700" fill="#111827">2. ルーター</text>
+<text x="205" y="158" font-size="12" fill="#374151">難しい質問</text>
+<text x="205" y="177" font-size="12" fill="#374151">→ 温度 0.25＋検算指示</text>
+<text x="205" y="196" font-size="12" fill="#374151">通常 → 温度 0.55</text>
+<text x="205" y="215" font-size="12" fill="#6B7280">挨拶だけなら検索しない</text>
+<path d="M181,178 L192,178" fill="none" stroke="#4B5563" stroke-width="1.6" marker-end="url(#a)"/>
+<rect x="358" y="112" width="152" height="132" rx="10" fill="#E8F6EE" stroke="#2E9E5B" stroke-width="1.6"/>
+<text x="370" y="136" font-size="13.5" font-weight="700" fill="#111827">3. Web 要否</text>
+<text x="370" y="158" font-size="12" fill="#374151">/web なら必ず</text>
+<text x="370" y="177" font-size="12" fill="#374151">--web 時は「最新・今日</text>
+<text x="370" y="196" font-size="12" fill="#374151">・価格…」を含む時</text>
+<text x="370" y="215" font-size="12" fill="#6B7280">比較は最大 3 クエリ</text>
+<path d="M346,178 L357,178" fill="none" stroke="#4B5563" stroke-width="1.6" marker-end="url(#a)"/>
+<rect x="523" y="112" width="152" height="132" rx="10" fill="#FFF5E3" stroke="#D4911A" stroke-width="1.6"/>
+<text x="535" y="136" font-size="13.5" font-weight="700" fill="#111827">4. 検索</text>
+<text x="535" y="158" font-size="12" fill="#374151">ローカル: 上位 5 件</text>
+<text x="535" y="177" font-size="12" fill="#6B7280">広い質問は 8 件</text>
+<text x="535" y="196" font-size="12" fill="#374151">Web: Brave（任意）</text>
+<text x="535" y="215" font-size="12" fill="#6B7280">詳しくは下の C</text>
+<path d="M511,178 L522,178" fill="none" stroke="#4B5563" stroke-width="1.6" marker-end="url(#a)"/>
+<rect x="688" y="112" width="152" height="132" rx="10" fill="#E8F6EE" stroke="#2E9E5B" stroke-width="1.6"/>
+<text x="700" y="136" font-size="13.5" font-weight="700" fill="#111827">5. 根拠の配分</text>
+<text x="700" y="158" font-size="12" fill="#374151">ctx × 0.38 字</text>
+<text x="700" y="177" font-size="12" fill="#6B7280">広い質問は × 0.52</text>
+<text x="700" y="196" font-size="12" fill="#6B7280">（900〜6000 字）</text>
+<text x="700" y="215" font-size="12" fill="#374151">Web 併用: 62%:38%</text>
+<path d="M676,178 L687,178" fill="none" stroke="#4B5563" stroke-width="1.6" marker-end="url(#a)"/>
+<rect x="853" y="112" width="152" height="132" rx="10" fill="#E8F6EE" stroke="#2E9E5B" stroke-width="1.6"/>
+<text x="865" y="136" font-size="13.5" font-weight="700" fill="#111827">6. プロンプト</text>
+<text x="865" y="158" font-size="12" fill="#374151">system の指示</text>
+<text x="865" y="177" font-size="12" fill="#374151">＋直近の履歴 2 件</text>
+<text x="865" y="196" font-size="12" fill="#6B7280">（1 往復・各 500 字）</text>
+<text x="865" y="215" font-size="12" fill="#374151">＋未信頼の根拠タグ</text>
+<path d="M841,178 L852,178" fill="none" stroke="#4B5563" stroke-width="1.6" marker-end="url(#a)"/>
+<rect x="1018" y="112" width="152" height="132" rx="10" fill="#E8F6EE" stroke="#2E9E5B" stroke-width="1.6"/>
+<text x="1030" y="136" font-size="13.5" font-weight="700" fill="#111827">7. 生成</text>
+<text x="1030" y="158" font-size="12" fill="#374151">最大 768 トークン</text>
+<text x="1030" y="177" font-size="12" fill="#374151">引用 [local:N] [W1]</text>
+<text x="1030" y="196" font-size="12" fill="#6B7280">TTFT・tokens/s 表示</text>
+<text x="1030" y="215" font-size="12" fill="#6B7280">履歴は 8 件まで</text>
+<path d="M1006,178 L1017,178" fill="none" stroke="#4B5563" stroke-width="1.6" marker-end="url(#a)"/>
+<text x="28" y="292" font-size="15" font-weight="700" fill="#111827" text-anchor="start">B. 索引づくり（起動時・/reindex・ファイル変更の検知時。変わったチャンクだけ埋め込みを計算し直す）</text>
+<rect x="28" y="306" width="268" height="112" rx="10" fill="#F2F3F5" stroke="#8A919C" stroke-width="1.6"/>
+<text x="40" y="330" font-size="13.5" font-weight="700" fill="#111827">探す discover_files</text>
+<text x="40" y="352" font-size="12" fill="#374151">対応拡張子・2 MiB 以下</text>
+<text x="40" y="371" font-size="12" fill="#6B7280">.git / .venv / models / 隠しフォルダ</text>
+<text x="40" y="390" font-size="12" fill="#6B7280">.env・鍵・lock ファイルは除外</text>
+<rect x="318" y="306" width="268" height="112" rx="10" fill="#F2F3F5" stroke="#8A919C" stroke-width="1.6"/>
+<text x="330" y="330" font-size="13.5" font-weight="700" fill="#111827">取り出す extract_file</text>
+<text x="330" y="352" font-size="12" fill="#374151">PDF・DOCX・XLSX・PPTX</text>
+<text x="330" y="371" font-size="12" fill="#374151">HTML・CSV/TSV・テキスト</text>
+<text x="330" y="390" font-size="12" fill="#6B7280">ページ / シート / 行の位置を残す</text>
+<path d="M297,362 L317,362" fill="none" stroke="#4B5563" stroke-width="1.6" marker-end="url(#a)"/>
+<rect x="608" y="306" width="268" height="112" rx="10" fill="#F2F3F5" stroke="#8A919C" stroke-width="1.6"/>
+<text x="620" y="330" font-size="13.5" font-weight="700" fill="#111827">分ける</text>
+<text x="620" y="352" font-size="12" fill="#374151">文書: 700 字・重なり 100</text>
+<text x="620" y="371" font-size="12" fill="#374151">コード: 関数・クラス単位</text>
+<text x="620" y="390" font-size="12" fill="#6B7280">（Python は AST、他は宣言）</text>
+<path d="M587,362 L607,362" fill="none" stroke="#4B5563" stroke-width="1.6" marker-end="url(#a)"/>
+<rect x="898" y="306" width="268" height="112" rx="10" fill="#FFF5E3" stroke="#D4911A" stroke-width="1.6"/>
+<text x="910" y="330" font-size="13.5" font-weight="700" fill="#111827">ベクトル化 BGE-M3</text>
+<text x="910" y="352" font-size="12" fill="#374151">チャンク内容の SHA-256 と</text>
+<text x="910" y="371" font-size="12" fill="#374151">モデルの同一性で再利用</text>
+<text x="910" y="390" font-size="12" fill="#6B7280">→ *.npz に保存（Git 管理外）</text>
+<path d="M877,362 L897,362" fill="none" stroke="#4B5563" stroke-width="1.6" marker-end="url(#a)"/>
+<text x="28" y="466" font-size="15" font-weight="700" fill="#111827" text-anchor="start">C. ローカル検索（LocalRAGEngine.search）</text>
+<rect x="28" y="560" width="140" height="116" rx="10" fill="#EAF2FF" stroke="#3D7BD9" stroke-width="1.6"/>
+<text x="40" y="584" font-size="14" font-weight="700" fill="#111827">質問</text>
+<text x="40" y="606" font-size="12" fill="#6B7280">日本語は 2〜3 字</text>
+<text x="40" y="625" font-size="12" fill="#6B7280">の n-gram と</text>
+<text x="40" y="644" font-size="12" fill="#6B7280">識別子に分解</text>
+<rect x="204" y="486" width="262" height="74" rx="10" fill="#FFF5E3" stroke="#D4911A" stroke-width="1.6"/>
+<text x="216" y="510" font-size="13.5" font-weight="700" fill="#111827">BM25（語の一致）</text>
+<text x="216" y="532" font-size="12" fill="#374151">IDF つき・ファイル名一致を加点</text>
+<path d="M168,618 L202,523" fill="none" stroke="#4B5563" stroke-width="1.6" marker-end="url(#a)"/>
+<path d="M466,523 L500,618" fill="none" stroke="#4B5563" stroke-width="1.6" marker-end="url(#a)"/>
+<rect x="204" y="578" width="262" height="74" rx="10" fill="#FFF5E3" stroke="#D4911A" stroke-width="1.6"/>
+<text x="216" y="602" font-size="13.5" font-weight="700" fill="#111827">Dense（BGE-M3）</text>
+<text x="216" y="624" font-size="12" fill="#374151">埋め込みのコサイン類似度</text>
+<path d="M168,618 L202,615" fill="none" stroke="#4B5563" stroke-width="1.6" marker-end="url(#a)"/>
+<path d="M466,615 L500,618" fill="none" stroke="#4B5563" stroke-width="1.6" marker-end="url(#a)"/>
+<rect x="204" y="670" width="262" height="74" rx="10" fill="#FFF5E3" stroke="#D4911A" stroke-width="1.6"/>
+<text x="216" y="694" font-size="13.5" font-weight="700" fill="#111827">構造リンク（コード）</text>
+<text x="216" y="716" font-size="12" fill="#374151">上位の記号を参照・被参照する 1 ホップ</text>
+<path d="M168,618 L202,707" fill="none" stroke="#4B5563" stroke-width="1.6" marker-end="url(#a)"/>
+<path d="M466,707 L500,618" fill="none" stroke="#4B5563" stroke-width="1.6" marker-end="url(#a)"/>
+<rect x="502" y="560" width="150" height="116" rx="10" fill="#E8F6EE" stroke="#2E9E5B" stroke-width="1.6"/>
+<text x="514" y="584" font-size="13.5" font-weight="700" fill="#111827">RRF で統合</text>
+<text x="514" y="606" font-size="12" fill="#374151">k = 60</text>
+<text x="514" y="625" font-size="12" fill="#374151">重み 1 : 1 : 0.45</text>
+<text x="514" y="644" font-size="12" fill="#6B7280">尺度の違うスコアを</text>
+<text x="514" y="663" font-size="12" fill="#6B7280">順位で混ぜる</text>
+<rect x="686" y="560" width="160" height="116" rx="10" fill="#E8F6EE" stroke="#2E9E5B" stroke-width="1.6"/>
+<text x="698" y="584" font-size="13.5" font-weight="700" fill="#111827">弱い候補を外す</text>
+<text x="698" y="606" font-size="12" fill="#374151">語の一致なし かつ</text>
+<text x="698" y="625" font-size="12" fill="#374151">cos &lt; 0.27 は除外</text>
+<text x="698" y="644" font-size="12" fill="#6B7280">--dense-threshold</text>
+<text x="698" y="663" font-size="12" fill="#6B7280">で調整</text>
+<path d="M652,618 L684,618" fill="none" stroke="#4B5563" stroke-width="1.6" marker-end="url(#a)"/>
+<rect x="880" y="560" width="140" height="116" rx="10" fill="#FFFFFF" stroke="#B8BEC7" stroke-width="1.6"/>
+<text x="892" y="584" font-size="13.5" font-weight="700" fill="#111827">reranker</text>
+<text x="892" y="606" font-size="12" fill="#374151">任意（--reranker）</text>
+<text x="892" y="625" font-size="12" fill="#374151">上位 24 件を採点</text>
+<text x="892" y="644" font-size="12" fill="#6B7280">RRF で再統合</text>
+<text x="892" y="663" font-size="12" fill="#6B7280">失敗時は外して継続</text>
+<path d="M846,618 L878,618" fill="none" stroke="#4B5563" stroke-width="1.6" marker-end="url(#a)"/>
+<rect x="1054" y="560" width="124" height="116" rx="10" fill="#E8F6EE" stroke="#2E9E5B" stroke-width="1.6"/>
+<text x="1066" y="584" font-size="13.5" font-weight="700" fill="#111827">選ぶ</text>
+<text x="1066" y="606" font-size="12" fill="#374151">1 資料 2 件まで</text>
+<text x="1066" y="625" font-size="12" fill="#374151">上位 k 件</text>
+<text x="1066" y="644" font-size="12" fill="#6B7280">[local:N]＋出典</text>
+<text x="1066" y="663" font-size="12" fill="#6B7280">パスと行番号</text>
+<path d="M1020,618 L1052,618" fill="none" stroke="#4B5563" stroke-width="1.6" marker-end="url(#a)"/>
+<text x="1116" y="712" font-size="12" font-weight="600" fill="#1F2937" text-anchor="middle">→ CLI は根拠として LLM へ</text>
+<text x="28" y="770" font-size="13.5" font-weight="700" fill="#374151" text-anchor="start">search_server.py の場合（他のアプリ向け。LLM は使わない）</text>
+<rect x="1010" y="786" width="168" height="96" rx="10" fill="#E8F6EE" stroke="#2E9E5B" stroke-width="1.6"/>
+<text x="1022" y="810" font-size="13.5" font-weight="700" fill="#111827">関連度ゲート</text>
+<text x="1022" y="832" font-size="12" fill="#374151">上位 1 件が</text>
+<text x="1022" y="851" font-size="12" fill="#374151">cos ≥ 0.62、または</text>
+<text x="1022" y="870" font-size="12" fill="#374151">cos ≥ 0.5 かつ BM25 ≥ 11</text>
+<rect x="790" y="786" width="190" height="96" rx="10" fill="#E8F6EE" stroke="#2E9E5B" stroke-width="1.6"/>
+<text x="802" y="810" font-size="13.5" font-weight="700" fill="#111827">要点だけ抽出</text>
+<text x="802" y="832" font-size="12" fill="#374151">質問と重なる行＋次の行</text>
+<text x="802" y="851" font-size="12" fill="#374151">上位から順に字数を配分</text>
+<text x="802" y="870" font-size="12" fill="#6B7280">既定 700 字（200〜4000）</text>
+<path d="M1008,834 L982,834" fill="none" stroke="#4B5563" stroke-width="1.6" marker-end="url(#a)"/>
+<rect x="570" y="786" width="190" height="96" rx="10" fill="#E8F6EE" stroke="#2E9E5B" stroke-width="1.6"/>
+<text x="582" y="810" font-size="13.5" font-weight="700" fill="#111827">JSON で返す</text>
+<text x="582" y="832" font-size="12" fill="#374151">title・source・locator</text>
+<text x="582" y="851" font-size="12" fill="#374151">text・score・sparse・dense</text>
+<text x="582" y="870" font-size="12" fill="#6B7280">満たさなければ results: []</text>
+<path d="M788,834 L762,834" fill="none" stroke="#4B5563" stroke-width="1.6" marker-end="url(#a)"/>
+<path d="M1116,722 L1116,760 L1094,760 L1094,784" fill="none" stroke="#4B5563" stroke-width="1.6" marker-end="url(#a)"/>
+</svg>

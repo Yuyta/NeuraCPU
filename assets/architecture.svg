@@ -1,0 +1,100 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="800" viewBox="0 0 1200 800" font-family="'Segoe UI','Hiragino Sans','Yu Gothic UI','Meiryo','Noto Sans JP',sans-serif">
+<defs><marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#4B5563"/></marker></defs>
+<rect x="0" y="0" width="1200" height="800" rx="16" fill="#FFFFFF"/>
+<text x="28" y="40" font-size="22" font-weight="700" fill="#111827">NeuraCPU の全体構成</text>
+<text x="28" y="64" font-size="13" fill="#4B5563">矢印は呼び出しの向き。点線の枠の中はすべてこの PC の CPU だけで動き、外へ出るのは検索語だけ</text>
+<rect x="20" y="78" width="870" height="702" rx="14" fill="none" stroke="#9CA3AF" stroke-width="1.4" stroke-dasharray="7 5"/>
+<text x="34" y="100" font-size="12.5" font-weight="700" fill="#4B5563" text-anchor="start">この PC の中（CPU のみ・GPU は使わない）</text>
+<rect x="40" y="112" width="235" height="62" rx="10" fill="#EAF2FF" stroke="#3D7BD9" stroke-width="1.6"/>
+<text x="157.5" y="136" font-size="14" font-weight="700" fill="#111827" text-anchor="middle">main.py / cli.py</text>
+<text x="157.5" y="158.0" font-size="12.5" fill="#6B7280" text-anchor="middle">対話 CLI（人が使う）</text>
+<rect x="332" y="112" width="245" height="62" rx="10" fill="#EAF2FF" stroke="#3D7BD9" stroke-width="1.6"/>
+<text x="454.5" y="136" font-size="14" font-weight="700" fill="#111827" text-anchor="middle">scripts/</text>
+<text x="454.5" y="158.0" font-size="12.5" fill="#6B7280" text-anchor="middle">評価・ベンチマーク・モデル取得</text>
+<rect x="635" y="112" width="235" height="62" rx="10" fill="#EAF2FF" stroke="#3D7BD9" stroke-width="1.6"/>
+<text x="752.5" y="136" font-size="14" font-weight="700" fill="#111827" text-anchor="middle">search_server.py</text>
+<text x="752.5" y="158.0" font-size="12.5" fill="#6B7280" text-anchor="middle">HTTP 127.0.0.1:18765（他のアプリ）</text>
+<rect x="40" y="218" width="235" height="222" rx="10" fill="#E8F6EE" stroke="#2E9E5B" stroke-width="1.6"/>
+<text x="52" y="242" font-size="14" font-weight="700" fill="#111827">neuracpu/cli.py</text>
+<text x="52" y="264.0" font-size="12.5" fill="#374151">① コマンドを判定</text>
+<text x="52" y="283.5" font-size="12.5" fill="#6B7280">   /local /web /think /apply …</text>
+<text x="52" y="303.0" font-size="12.5" fill="#374151">② ルーター（難しさ・Web 要否）</text>
+<text x="52" y="322.5" font-size="12.5" fill="#374151">③ 根拠の文字数を配分</text>
+<text x="52" y="342.0" font-size="12.5" fill="#374151">④ 指示＋直近の会話＋根拠</text>
+<text x="52" y="361.5" font-size="12.5" fill="#374151">⑤ LLM でストリーム生成</text>
+<text x="52" y="381.0" font-size="12.5" fill="#6B7280">--project: 構成ツリーとコード適用</text>
+<rect x="332" y="218" width="245" height="222" rx="10" fill="#FFF5E3" stroke="#D4911A" stroke-width="1.6"/>
+<text x="344" y="242" font-size="14" font-weight="700" fill="#111827">neuracpu/rag_engine.py</text>
+<text x="344" y="264.0" font-size="12.5" fill="#374151" font-weight="600">ハイブリッド検索（LocalRAGEngine）</text>
+<text x="344" y="283.5" font-size="12.5" fill="#374151">document_sources: 探索・抽出</text>
+<text x="344" y="303.0" font-size="12.5" fill="#6B7280">  PDF / Office / HTML / CSV / コード</text>
+<text x="344" y="322.5" font-size="12.5" fill="#374151">code_index: 関数・クラス単位</text>
+<text x="344" y="342.0" font-size="12.5" fill="#374151">BM25 ＋ BGE-M3 ＋ 構造リンク</text>
+<text x="344" y="361.5" font-size="12.5" fill="#6B7280">  → RRF で統合 → 1 資料 2 件まで</text>
+<text x="344" y="381.0" font-size="12.5" fill="#374151">cpu_reranker（任意・ONNX）</text>
+<rect x="635" y="218" width="235" height="222" rx="10" fill="#E8F6EE" stroke="#2E9E5B" stroke-width="1.6"/>
+<text x="647" y="242" font-size="14" font-weight="700" fill="#111827">neuracpu/search_server.py</text>
+<text x="647" y="264.0" font-size="12.5" fill="#374151">LLM なし・答えは呼び出し側</text>
+<text x="647" y="283.5" font-size="12.5" fill="#374151">POST /search ・ GET /health</text>
+<text x="647" y="303.0" font-size="12.5" fill="#374151">索引は 250 字で細かく分割</text>
+<text x="647" y="322.5" font-size="12.5" fill="#374151">関連が弱ければ「該当なし」</text>
+<text x="647" y="342.0" font-size="12.5" fill="#374151">要点の行だけ抽出（既定 700 字）</text>
+<text x="647" y="361.5" font-size="12.5" fill="#374151">Web: Brave／キーが無ければ</text>
+<text x="647" y="381.0" font-size="12.5" fill="#6B7280">       日本語版 Wikipedia</text>
+<rect x="40" y="488" width="235" height="116" rx="10" fill="#FFF5E3" stroke="#D4911A" stroke-width="1.6"/>
+<text x="52" y="512" font-size="14" font-weight="700" fill="#111827">LLM（生成）</text>
+<text x="52" y="534.0" font-size="12.5" fill="#374151">llama.cpp ＋ GGUF</text>
+<text x="52" y="553.5" font-size="12.5" fill="#6B7280">既定 Qwen2.5-3B Q4_K_M（model_manager）</text>
+<text x="52" y="573.0" font-size="12.5" fill="#374151">BitNet.cpp（任意・bitnet_server）</text>
+<rect x="332" y="488" width="245" height="116" rx="10" fill="#FFF5E3" stroke="#D4911A" stroke-width="1.6"/>
+<text x="344" y="512" font-size="14" font-weight="700" fill="#111827">neuracpu/web_search.py</text>
+<text x="344" y="534.0" font-size="12.5" fill="#374151">Brave 検索 → 上位ページを取得</text>
+<text x="344" y="553.5" font-size="12.5" fill="#374151">公開 HTTPS のみ・robots.txt 順守</text>
+<text x="344" y="573.0" font-size="12.5" fill="#6B7280">手元の資料の中身は送らない</text>
+<text x="40" y="640" font-size="12.5" font-weight="700" fill="#4B5563" text-anchor="start">手元のファイル（索引・モデル・設定は Git 管理外）</text>
+<rect x="40" y="652" width="235" height="108" rx="10" fill="#F2F3F5" stroke="#8A919C" stroke-width="1.6"/>
+<text x="52" y="676" font-size="14" font-weight="700" fill="#111827">docs/</text>
+<text x="52" y="698.0" font-size="12.5" fill="#374151">組み込み資料（既定の検索対象）</text>
+<text x="52" y="717.5" font-size="12.5" fill="#6B7280">sources.json（登録した資料の場所）</text>
+<text x="52" y="737.0" font-size="12.5" fill="#6B7280">knowledge_cache.npz（埋め込み）</text>
+<rect x="332" y="652" width="245" height="108" rx="10" fill="#F2F3F5" stroke="#8A919C" stroke-width="1.6"/>
+<text x="344" y="676" font-size="14" font-weight="700" fill="#111827">利用者の資料・コード</text>
+<text x="344" y="698.0" font-size="12.5" fill="#374151">/addsource ・ --source ・ --project</text>
+<text x="344" y="717.5" font-size="12.5" fill="#6B7280">フォルダかファイルを指定</text>
+<text x="344" y="737.0" font-size="12.5" fill="#6B7280">30 秒ごとに変更を検知して差分索引</text>
+<rect x="635" y="652" width="235" height="108" rx="10" fill="#F2F3F5" stroke="#8A919C" stroke-width="1.6"/>
+<text x="647" y="676" font-size="14" font-weight="700" fill="#111827">models/</text>
+<text x="647" y="698.0" font-size="12.5" fill="#374151">GGUF（LLM・BGE-M3）</text>
+<text x="647" y="717.5" font-size="12.5" fill="#6B7280">reranker の ONNX（任意）</text>
+<text x="647" y="737.0" font-size="12.5" fill="#6B7280">無ければ初回だけ自動取得</text>
+<text x="925" y="430" font-size="14" font-weight="700" fill="#111827" text-anchor="start">外部サービス</text>
+<text x="925" y="450" font-size="12" font-weight="400" fill="#4B5563" text-anchor="start">送るのは利用者の検索語だけ</text>
+<rect x="925" y="470" width="250" height="62" rx="10" fill="#FDEDEC" stroke="#D0504A" stroke-width="1.6"/>
+<text x="937" y="494" font-size="14" font-weight="700" fill="#111827">Brave Search API</text>
+<text x="937" y="516.0" font-size="12.5" fill="#6B7280">BRAVE_SEARCH_API_KEY がある時</text>
+<rect x="925" y="552" width="250" height="62" rx="10" fill="#FDEDEC" stroke="#D0504A" stroke-width="1.6"/>
+<text x="937" y="576" font-size="14" font-weight="700" fill="#111827">日本語版 Wikipedia</text>
+<text x="937" y="598.0" font-size="12.5" fill="#6B7280">サーバーでキーが無い時（1 秒 1 回）</text>
+<rect x="925" y="672" width="250" height="70" rx="10" fill="#FDEDEC" stroke="#D0504A" stroke-width="1.6"/>
+<text x="937" y="696" font-size="14" font-weight="700" fill="#111827">Hugging Face</text>
+<text x="937" y="718.0" font-size="12.5" fill="#6B7280">モデルが無い時だけ取得</text>
+<path d="M157.5,174 L157.5,216" fill="none" stroke="#4B5563" stroke-width="1.6" marker-end="url(#a)"/>
+<path d="M752.5,174 L752.5,216" fill="none" stroke="#4B5563" stroke-width="1.6" marker-end="url(#a)"/>
+<path d="M454.5,174 L454.5,216" fill="none" stroke="#4B5563" stroke-width="1.6" marker-end="url(#a)"/>
+<text x="462.5" y="200" font-size="11.5" fill="#1F2937" text-anchor="start" font-weight="600">直接利用</text>
+<path d="M275,318 L330,318" fill="none" stroke="#4B5563" stroke-width="1.6" marker-end="url(#a)"/>
+<text x="287" y="310" font-size="11.5" fill="#1F2937" text-anchor="start" font-weight="600">検索</text>
+<path d="M635,318 L579,318" fill="none" stroke="#4B5563" stroke-width="1.6" marker-end="url(#a)"/>
+<text x="623" y="310" font-size="11.5" fill="#1F2937" text-anchor="end" font-weight="600">検索</text>
+<path d="M157.5,440 L157.5,486" fill="none" stroke="#4B5563" stroke-width="1.6" marker-end="url(#a)"/>
+<text x="165.5" y="468" font-size="11.5" fill="#1F2937" text-anchor="start" font-weight="600">生成</text>
+<path d="M265,440 L330,520" fill="none" stroke="#4B5563" stroke-width="1.6" marker-end="url(#a)"/>
+<text x="277" y="470" font-size="11.5" fill="#1F2937" text-anchor="start" font-weight="600">Web</text>
+<path d="M655,440 L579,520" fill="none" stroke="#4B5563" stroke-width="1.6" marker-end="url(#a)"/>
+<text x="649" y="474" font-size="11.5" fill="#1F2937" text-anchor="start" font-weight="600">kind=web</text>
+<path d="M577,530 L923,501" fill="none" stroke="#4B5563" stroke-width="1.6" marker-end="url(#a)"/>
+<text x="760" y="506" font-size="11.5" fill="#1F2937" text-anchor="start" font-weight="600">検索語</text>
+<path d="M712.5,440 L712.5,583 L923,583" fill="none" stroke="#4B5563" stroke-width="1.6" marker-end="url(#a)"/>
+<path d="M870,706 L923,706" fill="none" stroke="#4B5563" stroke-width="1.6" stroke-dasharray="6 4" marker-end="url(#a)"/>
+<text x="907" y="698" font-size="11.5" fill="#1F2937" text-anchor="middle" font-weight="600">初回</text>
+</svg>
