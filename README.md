@@ -4,6 +4,8 @@ CPU-only local assistant built on llama.cpp/llama-cpp-python. It combines local 
 
 **Full specification (Japanese, with diagrams): [SPEC.md](SPEC.md)** — how the CLI, hybrid retrieval, Web search and the HTTP search server work, every option, the HTTP contract, stored files, privacy boundaries and benchmark results.
 
+**PiCar-X integration and boundary plan: [INTEGRATION_PLAN.md](INTEGRATION_PLAN.md)** — the staged plan for separating generic search/model services from robot-specific dialogue and control.
+
 ![Architecture](assets/architecture.svg)
 
 ## Quick start (Windows / PowerShell)
@@ -85,6 +87,14 @@ uv run python main.py --backend bitnet --bitnet-root <BitNet folder> --bitnet-mo
 ```powershell
 .\.venv\Scripts\python.exe search_server.py --port 18765 --cache-file index.npz --source <docs>
 ```
+
+コレクションごとにチャンク分割や関連度しきい値を調整する場合は、TOMLプロファイルを渡します。未指定なら従来の既定値とキャッシュパスを使います。
+
+```powershell
+.\.venv\Scripts\python.exe search_server.py --port 18765 --cache-file index.npz --source <docs> --profile docs/search_profile.example.toml
+```
+
+プロファイルの項目とキャッシュの扱いは [SPEC.md](SPEC.md) の「4.3 検索サーバーの HTTP API」を参照してください。
 
 - `GET /health` -> `{"ok": true, "chunks": 25, "sources": [...], "web": "wikipedia", "index_seconds": 3.1}`
 - `POST /search {"kind": "local" | "web", "query": "...", "max_chars": 700, "top_k": 3}` -> `{"ok": true, "provider": "local", "results": [{"title", "source", "locator", "url", "text"}], "ms": 12.3}`

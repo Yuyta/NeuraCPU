@@ -21,16 +21,19 @@ from __future__ import annotations
 
 import argparse
 import functools
+import hashlib
 import json
 import math
 import os
 import re
 import threading
 import time
+import tomllib
 import urllib.error
 import urllib.parse
 import urllib.request
 from collections import OrderedDict
+from dataclasses import dataclass
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Dict, List
@@ -45,6 +48,103 @@ CHUNK_CHARS = 250
 CHUNK_OVERLAP = 60
 USER_AGENT = "NeuraCPU/0.1 (local assistant)"
 WIKIPEDIA_API = "https://ja.wikipedia.org/w/api.php"
+
+
+@dataclass(frozen=True)
+class SearchProfile:
+    """資料・索引ごとに調整する、検索サーバー起動時の設定。"""
+
+    chunk_chars: int = CHUNK_CHARS
+    chunk_overlap: int = CHUNK_OVERLAP
+    min_dense: float = MIN_DENSE
+    min_sparse: float = MIN_SPARSE
+    strong_dense: float = STRONG_DENSE
+    # None は従来どおり環境変数で決める（プロファイル省略時との互換性）。
+    table_cells: bool | None = None
+
+    @property
+    def uses_table_cells(self) -> bool:
+        if self.table_cells is not None:
+            return self.table_cells
+        return os.environ.get("NEURACPU_TABLE_CELLS", "0") == "1"
+
+    @property
+    def cache_id(self) -> str:
+        settings = {
+            "chunk_chars": self.chunk_chars,
+            "chunk_overlap": self.chunk_overlap,
+            "min_dense": self.min_dense,
+            "min_sparse": self.min_sparse,
+            "strong_dense": self.strong_dense,
+            "table_cells": self.uses_table_cells,
+        }
+        canonical = json.dumps(settings, sort_keys=True, separators=(",", ":"))
+        return hashlib.sha256(canonical.encode("utf-8")).hexdigest()[:10]
+
+
+DEFAULT_SEARCH_PROFILE = SearchProfile()
+PROFILE_KEYS = {
+    "chunk_chars",
+    "chunk_overlap",
+    "min_dense",
+    "min_sparse",
+    "strong_dense",
+    "table_cells",
+}
+
+
+def load_search_profile(path: Path) -> SearchProfile:
+    """TOML の検索プロファイルを読み、値と組み合わせを検証する。"""
+    with path.open("rb") as file:
+        values = tomllib.load(file)
+    unknown = set(values) - PROFILE_KEYS
+    if unknown:
+        raise ValueError(f"未対応の設定項目: {', '.join(sorted(unknown))}")
+
+    defaults = {
+        "chunk_chars": CHUNK_CHARS,
+        "chunk_overlap": CHUNK_OVERLAP,
+        "min_dense": MIN_DENSE,
+        "min_sparse": MIN_SPARSE,
+        "strong_dense": STRONG_DENSE,
+    }
+    for key, default in defaults.items():
+        values.setdefault(key, default)
+
+    for key in ("chunk_chars", "chunk_overlap"):
+        if isinstance(values[key], bool) or not isinstance(values[key], int):
+            raise ValueError(f"{key} は整数で指定してください")
+    if values["chunk_chars"] <= 0:
+        raise ValueError("chunk_chars は1以上で指定してください")
+    if not 0 <= values["chunk_overlap"] < values["chunk_chars"]:
+        raise ValueError("chunk_overlap は0以上、chunk_chars 未満で指定してください")
+
+    for key in ("min_dense", "min_sparse", "strong_dense"):
+        value = values[key]
+        if isinstance(value, bool) or not isinstance(value, (int, float)):
+            raise ValueError(f"{key} は数値で指定してください")
+        values[key] = float(value)
+    if not all(math.isfinite(values[key]) for key in ("min_dense", "min_sparse", "strong_dense")):
+        raise ValueError("検索しきい値には有限の数値を指定してください")
+    if not 0 <= values["min_dense"] <= 1:
+        raise ValueError("min_dense は0〜1で指定してください")
+    if values["min_sparse"] < 0:
+        raise ValueError("min_sparse は0以上で指定してください")
+    if not values["min_dense"] <= values["strong_dense"] <= 1:
+        raise ValueError("strong_dense は min_dense 以上、1以下で指定してください")
+
+    table_cells = values.get(
+        "table_cells", os.environ.get("NEURACPU_TABLE_CELLS", "0") == "1"
+    )
+    if not isinstance(table_cells, bool):
+        raise ValueError("table_cells は true または false で指定してください")
+    values["table_cells"] = table_cells
+    return SearchProfile(**values)
+
+
+def profile_cache_path(cache_file: Path, profile: SearchProfile) -> Path:
+    """同じベース名を使っても、設定の違うプロファイルで索引を分ける。"""
+    return cache_file.with_name(f"{cache_file.stem}.{profile.cache_id}{cache_file.suffix}")
 # 検索語に要らない、質問の言い回し
 QUESTION_TAIL = re.compile(
     r"(について|を|って|は|の)?(ネットで|ウェブで|Webで|web で)?"
@@ -168,10 +268,12 @@ def line_range(result: Dict) -> str:
     return f"{locator}行" if re.fullmatch(r"\d+(-\d+)?", locator) else locator
 
 
-def is_relevant(result: Dict) -> bool:
+def is_relevant(result: Dict, profile: SearchProfile = DEFAULT_SEARCH_PROFILE) -> bool:
     dense = float(result.get("dense_score", 0.0))
     sparse = float(result.get("sparse_score", 0.0))
-    return dense >= STRONG_DENSE or (dense >= MIN_DENSE and sparse >= MIN_SPARSE)
+    return dense >= profile.strong_dense or (
+        dense >= profile.min_dense and sparse >= profile.min_sparse
+    )
 
 
 def select_evidence(tokens_of, query: str, texts: List[str], max_chars: int) -> List[tuple]:
@@ -351,22 +453,31 @@ def keep_table_cells(document_sources) -> None:
 
 
 class Service:
-    def __init__(self, sources: List[Path], cache_file: Path, threads: int):
+    def __init__(
+        self,
+        sources: List[Path],
+        cache_file: Path,
+        threads: int,
+        profile: SearchProfile = DEFAULT_SEARCH_PROFILE,
+    ):
         # 重い依存（numpy・llama-cpp-python）はここで読む。テストや他のアプリが関数だけを使えるように
         from . import document_sources
         from .rag_engine import LocalRAGEngine, _tokens
 
         # 表のセルの区切りを残すと、根拠に答えを含む割合が 24/26 → 23/26 に下がったので既定では使わない
-        if os.environ.get("NEURACPU_TABLE_CELLS", "0") == "1":
+        if profile.uses_table_cells:
             keep_table_cells(document_sources)
 
+        self.profile = profile
         self.tokens = _tokens
         self.sources = [path for path in sources if path.exists()]
         self.rag = LocalRAGEngine(embedding_threads=threads, cache_file=cache_file)
         # 既定の700文字より細かく切ると、1つの資料から多くの箇所を拾える（NeuraCPU は1資料2件まで）
         # 変更検知の再索引も同じ大きさで切るよう、索引の関数を差し替える
         self.rag.index_roots = functools.partial(
-            self.rag.index_roots, chunk_size=CHUNK_CHARS, chunk_overlap=CHUNK_OVERLAP
+            self.rag.index_roots,
+            chunk_size=profile.chunk_chars,
+            chunk_overlap=profile.chunk_overlap,
         )
         self.lock = threading.Lock()
         started = time.perf_counter()
@@ -381,7 +492,7 @@ class Service:
                 self.rag.refresh_if_changed(self.sources, interval_seconds=30)
             results = self.rag.search(query, top_k=top_k, candidate_k=40)
         # 一番よく合う箇所でも弱ければ、資料には答えがないとみなす（Agent は Web を調べる）
-        if results and not is_relevant(results[0]):
+        if results and not is_relevant(results[0], self.profile):
             return []
         picked = select_evidence(self.tokens, query, [r["text"] for r in results], max_chars)
         items = []
@@ -476,16 +587,30 @@ def main():
     )
     parser.add_argument("--source", action="append", default=[])
     parser.add_argument("--cache-file", default=None)
+    parser.add_argument(
+        "--profile",
+        type=Path,
+        default=None,
+        help="検索設定を記述したTOMLファイル（省略時は現行の既定値）",
+    )
     parser.add_argument("--port", type=int, default=18765)
     parser.add_argument("--threads", type=int, default=4)
     args = parser.parse_args()
+    try:
+        profile = load_search_profile(args.profile) if args.profile else DEFAULT_SEARCH_PROFILE
+    except (OSError, tomllib.TOMLDecodeError, ValueError) as error:
+        parser.error(f"検索プロファイルを読み込めません: {error}")
+
     cache = Path(args.cache_file) if args.cache_file else Path.cwd() / "neuracpu_index.npz"
+    if args.profile:
+        cache = profile_cache_path(cache, profile)
     cache.parent.mkdir(parents=True, exist_ok=True)
-    service = Service([Path(s) for s in args.source], cache, args.threads)
+    service = Service([Path(s) for s in args.source], cache, args.threads, profile)
     server = ThreadingHTTPServer(("127.0.0.1", args.port), make_handler(service))
     print(
         f"[neuracpu] ready on 127.0.0.1:{args.port} chunks={len(service.rag.chunks)} "
-        f"web={service.web.name}",
+        f"web={service.web.name} profile={'default' if not args.profile else profile.cache_id} "
+        f"cache={cache}",
         flush=True,
     )
     server.serve_forever()
