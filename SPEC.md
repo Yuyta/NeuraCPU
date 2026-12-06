@@ -192,7 +192,7 @@ uv run python main.py [オプション]      # cli.py でも同じ
 起動の引数と HTTP の形が、呼び出し側との約束です。変える時は呼び出し側（PiCar-X の `python/src/neuracpu/client.py`）も合わせます。呼び出し側は `<NeuraCPU>/.venv` の Python で `<NeuraCPU>/search_server.py` を、作業フォルダを NeuraCPU にして起動します。
 
 ```powershell
-.\.venv\Scripts\python.exe search_server.py --port 18765 --cache-file <索引.npz> --source <資料> [--source ...] [--threads 4]
+.\.venv\Scripts\python.exe search_server.py --port 18765 --cache-file <索引.npz> --source <資料> [--source ...] [--threads 4] [--profile <設定.toml>]
 ```
 
 | 引数 | 既定 |
@@ -201,6 +201,20 @@ uv run python main.py [オプション]      # cli.py でも同じ
 | `--cache-file` | 作業フォルダの `neuracpu_index.npz` |
 | `--port` | `18765` |
 | `--threads` | `4`（埋め込みのスレッド数） |
+| `--profile` | なし（省略時は現行の既定値） |
+
+`--profile` は TOML 形式の起動時設定です。例は `docs/search_profile.example.toml` にあります。未指定の項目は現在の既定値を使います。
+
+| 項目 | 既定値 | 用途 |
+|---|---:|---|
+| `chunk_chars` | `250` | 索引に格納する文章チャンクの長さ |
+| `chunk_overlap` | `60` | 隣り合うチャンクで重ねる文字数 |
+| `min_dense` | `0.5` | 通常採用する密ベクトル類似度の下限 |
+| `min_sparse` | `11.0` | 通常採用する語検索スコアの下限 |
+| `strong_dense` | `0.62` | 語検索スコアに関係なく採用する密ベクトル類似度 |
+| `table_cells` | `false` | HTML表のセルを区切る。省略時は従来互換として `NEURACPU_TABLE_CELLS` を参照 |
+
+プロファイルを指定すると、`--cache-file` のベース名に設定値から作った短い ID を付け、設定ごとに索引キャッシュを分けます。たとえば `index.npz` は `index.<profile-id>.npz` になります。プロファイルを省略した場合は、これまでどおり指定したキャッシュパスをそのまま使います。検索結果の根拠文字数は起動設定ではなく、`POST /search` の `max_chars`（省略時700）で要求ごとに指定します。
 
 - `GET /health` → `{"ok": true, "chunks": 25, "sources": ["manual.html"], "web": "wikipedia", "index_seconds": 3.1}`
 - `POST /search`

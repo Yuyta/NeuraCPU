@@ -1,0 +1,16 @@
+# Search server startup profile.
+# Copy this file and tune values for each document collection / consumer.
+
+# Indexing settings. Changing either value produces a separate index cache.
+chunk_chars = 250
+chunk_overlap = 60
+
+# Local-result relevance thresholds. Dense scores are in the 0..1 range.
+min_dense = 0.5
+min_sparse = 11.0
+strong_dense = 0.62
+
+# Preserve HTML table cell boundaries. Defaults to false; set true only after
+# evaluating the effect on the target document collection. When omitted,
+# NEURACPU_TABLE_CELLS remains the compatibility fallback.
+table_cells = false
