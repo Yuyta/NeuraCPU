@@ -91,7 +91,7 @@ def band(y, h, label):
 # clients (outside the machine boundary of NeuraCPU itself)
 s.text(44, 109, "Clients", size=13.5, color="#4B5563")
 s.box(X1, 76, BW, 56, "note", "User", ["~terminal"], size=12, center=True)
-s.box(X2, 76, BW, 56, "note", "Other apps", ["~e.g. PiCar-X"], size=12, center=True)
+s.box(X2, 76, BW, 56, "note", "Other apps", ["~over local HTTP"], size=12, center=True)
 s.box(X3, 76, BW, 56, "note", "Developer", ["~evaluation"], size=12, center=True)
 
 s.frame(20, 148, 904, 484, "Local PC  ·  CPU only, no GPU")
