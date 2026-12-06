@@ -32,10 +32,11 @@ class SVG:
             f'<text x="28" y="64" font-size="13" fill="#4B5563">{escape(subtitle)}</text>',
         ]
 
-    def box(self, x, y, w, h, kind, title, lines=(), size=12.5, title_size=14, center=False):
+    def box(self, x, y, w, h, kind, title, lines=(), size=12.5, title_size=14, center=False, dashed=False):
         fill, stroke = STYLE[kind]
+        dash = ' stroke-dasharray="6 4"' if dashed else ""
         self.parts.append(f'<rect x="{x}" y="{y}" width="{w}" height="{h}" rx="10" fill="{fill}" '
-                          f'stroke="{stroke}" stroke-width="1.6"/>')
+                          f'stroke="{stroke}" stroke-width="1.6"{dash}/>')
         anchor = ' text-anchor="middle"' if center else ""
         tx = x + w / 2 if center else x + 12
         self.parts.append(f'<text x="{tx}" y="{y + 24}" font-size="{title_size}" font-weight="700" '
@@ -49,6 +50,33 @@ class SVG:
                 line, color = line[1:], "#6B7280"
             self.parts.append(f'<text x="{tx}" y="{y + 46 + i * (size + 7)}" font-size="{size}" '
                               f'fill="{color}"{weight}{anchor}>{escape(line)}</text>')
+
+    def chips(self, x, y, items, kind, size=11):
+        """登録簿の中身を小さな札で並べる。「+」で始まる札は点線で、足せる場所を表す。"""
+        _, stroke = STYLE[kind]
+        for item in items:
+            slot = item.startswith("+")
+            width = sum(11.5 if ord(c) > 0x2000 else 6.8 for c in item) + 14
+            dash = ' stroke-dasharray="4 3"' if slot else ""
+            fill = "none" if slot else "#FFFFFF"
+            self.parts.append(f'<rect x="{x}" y="{y}" width="{width:.0f}" height="18" rx="6" fill="{fill}" '
+                              f'stroke="{stroke}" stroke-width="1.1"{dash}/>')
+            color = "#6B7280" if slot else "#1F2937"
+            self.parts.append(f'<text x="{x + 7}" y="{y + 13}" font-size="{size}" fill="{color}" '
+                              f'font-weight="600">{escape(item)}</text>')
+            x += width + 6
+
+    def registry(self, x, y, w, kind, title, sub, rows):
+        """登録簿の箱: 題名、説明、札の行（1行 78px、2行 100px の高さ）。"""
+        h = 50 + len(rows) * 23 + 5
+        fill, stroke = STYLE[kind]
+        self.parts.append(f'<rect x="{x}" y="{y}" width="{w}" height="{h}" rx="10" fill="{fill}" '
+                          f'stroke="{stroke}" stroke-width="1.6"/>')
+        self.text(x + 12, y + 22, title, size=14)
+        self.text(x + 12, y + 40, sub, size=12, weight="400", color="#374151")
+        for i, items in enumerate(rows):
+            self.chips(x + 12, y + 50 + i * 23, items, kind)
+        return h
 
     def arrow(self, pts, label=None, lx=None, ly=None, dashed=False, anchor="start"):
         d = " ".join(f"{'M' if i == 0 else 'L'}{x},{y}" for i, (x, y) in enumerate(pts))
@@ -74,12 +102,16 @@ class SVG:
 
 
 # ---------------------------------------------------------------- architecture.svg
-# 層ごとのシステム構成図。説明は短い英語にし、細かい役割は SPEC.md の表に任せる
-s = SVG(1200, 676, "NeuraCPU architecture",
+# 層ごとのシステム構成図。説明は短い英語にし、細かい役割は SPEC.md の表に任せる。
+# 登録簿（コマンド・タスク・バックエンド・モデル）は札を並べた箱で描き、点線の「+」札で足せる場所を示す。
+s = SVG(1200, 830, "NeuraCPU architecture",
         "Everything inside the frame runs on the local CPU. Only search queries and "
         "first-run model downloads leave the machine.")
-X1, X2, X3, BW, BH = 200, 450, 690, 210, 72  # 3 columns, box size
-MID = [X1 + BW / 2, X2 + BW / 2, X3 + BW / 2]
+X1, W1 = 150, 250  # 会話の列（登録簿の札が入るよう広め）
+X2, W2 = 420, 230  # 検索の列
+X3, W3 = 670, 236
+MID = [X1 + W1 / 2, X2 + W2 / 2, X3 + W3 / 2]
+BH = 72
 
 
 def band(y, h, label):
@@ -90,74 +122,82 @@ def band(y, h, label):
 
 # clients (outside the machine boundary of NeuraCPU itself)
 s.text(44, 109, "Clients", size=13.5, color="#4B5563")
-s.box(X1, 76, BW, 56, "note", "User", ["~terminal"], size=12, center=True)
-s.box(X2, 76, BW, 56, "note", "Other apps", ["~over local HTTP"], size=12, center=True)
-s.box(X3, 76, BW, 56, "note", "Developer", ["~evaluation"], size=12, center=True)
+s.box(X1, 76, W1, 56, "note", "User", ["~terminal"], size=12, center=True)
+s.box(X2, 76, W2, 56, "note", "Other apps", ["~over local HTTP"], size=12, center=True)
+s.box(X3, 76, W3, 56, "note", "Developer", ["~evaluation"], size=12, center=True)
 
-s.frame(20, 148, 904, 484, "Local PC  ·  CPU only, no GPU")
-band(176, 96, "Interface")
-band(284, 108, "Core")
-band(404, 96, "Inference")
-band(512, 96, "Data")
+s.frame(20, 148, 904, 616, "Local PC  ·  CPU only, no GPU")
+band(176, 104, "Interface")
+band(292, 196, "Core")
+band(500, 124, "Inference")
+band(636, 100, "Data")
 
 # interface
-s.box(X1, 188, BW, BH, "entry", "CLI", ["main.py · cli.py", "~interactive chat"], size=12, center=True)
-s.box(X2, 188, BW, BH, "entry", "HTTP Search API", ["search_server.py · :18765", "~no LLM, caller answers"],
+s.registry(X1, 188, W1, "entry", "CLI", "main.py · cli.py · commands.py",
+           [["/sources", "/model", "+ command"]])
+s.box(X2, 188, W2, BH, "entry", "HTTP Search API", ["search_server.py · :18765", "~no LLM, caller answers"],
       size=12, center=True)
-s.box(X3, 188, BW, BH, "entry", "Scripts", ["scripts/", "~benchmarks · evaluation"], size=12, center=True)
+s.box(X3, 188, W3, BH, "entry", "Scripts", ["scripts/", "~benchmarks · evaluation"], size=12, center=True)
 
-# core: the two search services are grouped
-s.parts.append('<rect x="442" y="294" width="466" height="88" rx="12" fill="none" stroke="#D4911A" '
-               'stroke-width="1.2" stroke-dasharray="5 4"/>')
-s.box(X1, 302, BW, BH, "orch", "Chat orchestrator", ["router · prompt · citations", "~neuracpu/cli.py"],
+# core: tasks and the session on the left, the two search services grouped on the right
+s.registry(X1, 304, W1, "orch", "Tasks", "tasks/ · chosen by prefix or match",
+           [["grounded_qa (default)", "+ task"]])
+s.box(X1, 404, W1, BH, "orch", "Session · toolkit", ["session.py: generate · history", "~router · evidence · prompts"],
       size=12, center=True)
-s.box(X2, 302, BW, BH, "cap", "Retrieval engine", ["BM25 + dense + RRF", "~rag_engine.py"],
-      size=12, center=True)
-s.box(X3, 302, BW, BH, "cap", "Web search", ["Brave · Wikipedia (ja)", "~web_search.py"], size=12, center=True)
+s.parts.append(f'<rect x="{X2 - 8}" y="296" width="{X3 + W3 - X2 + 16}" height="88" rx="12" fill="none" '
+               'stroke="#D4911A" stroke-width="1.2" stroke-dasharray="5 4"/>')
+s.box(X2, 304, W2, BH, "cap", "Retrieval engine", ["BM25 + dense + RRF", "~rag_engine.py"], size=12, center=True)
+s.box(X3, 304, W3, BH, "cap", "Web search", ["Brave · Wikipedia (ja)", "~web_search.py"], size=12, center=True)
 
 # inference
-s.box(X1, 416, BW, BH, "orch", "LLM runtime", ["llama.cpp · Qwen2.5-3B", "~BitNet.cpp optional"],
-      size=12, center=True)
-s.box(X2, 416, BW, BH, "orch", "Embeddings", ["BGE-M3 · llama.cpp", "~ONNX reranker optional"],
+s.registry(X1, 512, W1, "orch", "LLM backends", "llm/ · same ChatModel interface",
+           [["llama.cpp (default)", "bitnet"], ["openai-compatible", "+ backend"]])
+s.box(X2, 512, W2, BH, "note", "Local LLM server", ["Ollama · llama-server", "~optional · loopback only"],
+      size=12, center=True, dashed=True)
+s.box(X3, 512, W3, BH, "orch", "Embeddings", ["BGE-M3 · llama.cpp", "~ONNX reranker optional"],
       size=12, center=True)
 
 # data
-s.box(X1, 524, BW, BH, "store", "Models", ["models/ · GGUF · ONNX", "~not in Git"], size=12, center=True)
-s.box(X2, 524, BW, BH, "store", "Index cache", ["*.npz vectors", "~not in Git"], size=12, center=True)
-s.box(X3, 524, BW, BH, "store", "Documents", ["docs/ · added folders", "~code (--project)"],
-      size=12, center=True)
+s.registry(X1, 648, W1, "store", "Models", "model_manager.py · GGUF · ONNX",
+           [["built-in", "+ catalog.json"]])
+s.box(X2, 648, W2, BH, "store", "Documents", ["docs/ · added folders", "~code (--project)"], size=12, center=True)
+s.box(X3, 648, W3, BH, "store", "Index cache", ["*.npz vectors", "~not in Git"], size=12, center=True)
 
 # external services
 s.text(950, 262, "External services", size=13.5)
 s.text(950, 280, "query text only", size=12, weight="400", color="#4B5563")
 s.box(950, 292, 230, 56, "ext", "Brave Search API", ["~when API key is set"], size=12)
 s.box(950, 352, 230, 56, "ext", "Wikipedia (ja)", ["~HTTP API without key"], size=12)
-s.box(950, 524, 230, 56, "ext", "Hugging Face", ["~model download"], size=12)
+s.box(950, 640, 230, 56, "ext", "Hugging Face", ["~model download"], size=12)
 
 # arrows
 for x in MID:
     s.arrow([(x, 132), (x, 186)])
-s.arrow([(MID[0], 260), (MID[0], 300)])
-s.arrow([(MID[1], 260), (MID[1], 292)])
-s.arrow([(MID[2], 260), (MID[2], 292)])
-s.arrow([(X1 + BW, 338), (440, 338)])
-s.arrow([(MID[0], 374), (MID[0], 414)])
-s.arrow([(MID[1], 374), (MID[1], 414)])
-s.arrow([(MID[0], 488), (MID[0], 522)])
-s.arrow([(MID[1], 488), (MID[1], 522)])
-s.arrow([(X2 + BW - 20, 374), (X2 + BW - 20, 398), (MID[2], 398), (MID[2], 522)])
-s.arrow([(X3 + BW, 320), (948, 320)])
-s.arrow([(X3 + BW, 366), (948, 366)])
-s.arrow([(MID[0], 596), (MID[0], 620), (1065, 620), (1065, 582)], "first run only", 1075, 606,
-        dashed=True)
-s.text(28, 660, "Solid arrow: call  ·  Dashed arrow: download on first run  ·  "
+s.arrow([(MID[0], 266), (MID[0], 302)])                      # CLI -> tasks
+s.arrow([(MID[1], 260), (MID[1], 294)])                      # HTTP -> search
+s.arrow([(MID[2], 260), (MID[2], 294)])                      # scripts -> search
+s.arrow([(MID[0], 382), (MID[0], 402)])                      # tasks -> session
+s.arrow([(X1 + W1, 440), (X2 + 60, 440), (X2 + 60, 386)], "evidence", X1 + W1 + 8, 433)
+s.arrow([(MID[0], 476), (MID[0], 510)], "generate", MID[0] + 8, 497)
+s.arrow([(X2 + W2 - 20, 376), (X2 + W2 - 20, 470), (MID[2], 470), (MID[2], 510)])     # retrieval -> embeddings
+s.arrow([(X2 + W2 - 40, 376), (X2 + W2 - 40, 486), (660, 486), (660, 684), (X2 + W2 + 2, 684)])  # -> documents
+s.arrow([(X1 + W1, 548), (X2 - 2, 548)])                     # openai-compatible -> local server
+s.arrow([(MID[0], 612), (MID[0], 646)])                      # backends -> models
+s.arrow([(MID[2], 584), (MID[2], 646)])                      # embeddings -> index cache
+s.arrow([(X3 + W3, 320), (948, 320)])
+s.arrow([(X3 + W3, 366), (948, 366)])
+s.arrow([(MID[0], 726), (MID[0], 748), (1065, 748), (1065, 698)], "first run only", 1075, 728, dashed=True)
+s.text(28, 794, "Solid arrow: call  ·  Dashed arrow: download on first run  ·  "
        "Details of each part: SPEC.md §1", size=12, weight="400", color="#6B7280")
+s.chips(28, 806, ["+ …"], "note")
+s.text(80, 819, "Registry slot: add a command, task, backend or model without changing the other parts "
+       "(SPEC.md §4.6)", size=12, weight="400", color="#6B7280")
 s.save("architecture.svg")
 
 # ---------------------------------------------------------------- query_flow.svg
 q = SVG(1200, 900, "質問から回答まで",
         "A: CLI の 1 回の質問 / B: 索引づくり / C: ローカル検索の中身（search_server も同じ検索を使う）")
-q.text(28, 98, "A. CLI の 1 回の質問（neuracpu/cli.py）", size=15)
+q.text(28, 98, "A. CLI の 1 回の質問（既定のタスク neuracpu/tasks/grounded_qa.py）", size=15)
 steps = [
     ("1. 入力", ["/local /web /think", "などの接頭辞を外す", "~/sources /reindex 等の", "~管理コマンドは即実行"]),
     ("2. ルーター", ["難しい質問", "→ 温度 0.25＋検算指示", "通常 → 温度 0.55", "~挨拶だけなら検索しない"]),

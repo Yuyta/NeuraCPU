@@ -3,7 +3,7 @@
 <rect x="0" y="0" width="1200" height="900" rx="16" fill="#FFFFFF"/>
 <text x="28" y="40" font-size="22" font-weight="700" fill="#111827">質問から回答まで</text>
 <text x="28" y="64" font-size="13" fill="#4B5563">A: CLI の 1 回の質問 / B: 索引づくり / C: ローカル検索の中身（search_server も同じ検索を使う）</text>
-<text x="28" y="98" font-size="15" font-weight="700" fill="#111827" text-anchor="start">A. CLI の 1 回の質問（neuracpu/cli.py）</text>
+<text x="28" y="98" font-size="15" font-weight="700" fill="#111827" text-anchor="start">A. CLI の 1 回の質問（既定のタスク neuracpu/tasks/grounded_qa.py）</text>
 <rect x="28" y="112" width="152" height="132" rx="10" fill="#E8F6EE" stroke="#2E9E5B" stroke-width="1.6"/>
 <text x="40" y="136" font-size="13.5" font-weight="700" fill="#111827">1. 入力</text>
 <text x="40" y="158" font-size="12" fill="#374151">/local /web /think</text>

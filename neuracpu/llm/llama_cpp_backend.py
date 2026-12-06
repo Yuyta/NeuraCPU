@@ -1,0 +1,40 @@
+"""既定のバックエンド: llama-cpp-python で GGUF を CPU だけで動かす。"""
+from __future__ import annotations
+
+from pathlib import Path
+
+try:
+    from llama_cpp import Llama
+except ImportError:
+    Llama = None
+
+try:
+    from llama_cpp.llama_speculative import LlamaPromptLookupDecoding
+except ImportError:
+    LlamaPromptLookupDecoding = None
+
+from ..model_manager import get_model_path
+from .base import BackendConfig, register_backend
+
+# モデル一覧の `load_options` で上書きできる読み込み設定
+DEFAULT_LOAD_OPTIONS = {"n_batch": 256, "n_ubatch": 128}
+
+
+@register_backend("llama.cpp", "llama-cpp-python で GGUF を読み込む（CPU のみ）")
+def load_llama_cpp(config: BackendConfig):
+    if Llama is None:
+        raise SystemExit("llama-cpp-python が必要です。uv sync を実行してください。")
+    model_path = str(get_model_path(config.model))
+    print(f"[LLM] {Path(model_path).name} / CPU only / threads={config.threads} / ctx={config.context}")
+    overrides = dict((config.spec or {}).get("load_options") or {})
+    kwargs = {"model_path": model_path, "n_threads": config.threads, "n_ctx": config.context,
+              **DEFAULT_LOAD_OPTIONS, **overrides,
+              # GPU へのオフロードは常に無効（上書き不可）
+              "n_gpu_layers": 0, "verbose": False}
+    if config.speculative and LlamaPromptLookupDecoding is not None:
+        try:
+            kwargs["draft_model"] = LlamaPromptLookupDecoding(max_ngram_size=2, num_pred_tokens=4)
+            kwargs["logits_all"] = True
+        except Exception as exc:
+            print(f"[LLM] Prompt Lookupを無効化しました: {exc}")
+    return Llama(**kwargs)

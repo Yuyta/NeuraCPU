@@ -1,0 +1,179 @@
+"""対話セッション: LLM・検索・Web・プロジェクト・履歴をまとめ、タスクとコマンドに共通の道具を渡す。
+
+CLI 以外（GUI や HTTP など）から使う時は `emit` を差し替えれば、表示先だけを変えられる。
+"""
+from __future__ import annotations
+
+import time
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any, Callable, Dict, List, Optional
+
+from .code_applier import CodeApplier
+from .document_sources import SourceRegistry
+from .llm import BackendConfig, ChatModel, load_chat_model, resolve_backend
+from .model_manager import get_model_spec
+from .paths import DOCS_DIR
+from .project_analyzer import ProjectAnalyzer
+from .rag_engine import LocalRAGEngine
+from .web_search import WebSearch
+
+DEFAULT_MAX_TOKENS = 768
+HISTORY_LIMIT = 8
+
+
+@dataclass
+class SessionSettings:
+    model: str
+    threads: int
+    context: int
+    speculative: bool = True
+    backend: Optional[str] = None  # None ならモデル一覧の backend（無ければ llama.cpp）
+    backend_options: Dict[str, Any] = field(default_factory=dict)
+    rag_enabled: bool = True
+    extra_sources: List[str] = field(default_factory=list)
+    web_enabled: bool = False
+
+
+def load_model(settings: SessionSettings, model: Optional[str] = None) -> ChatModel:
+    key = model or settings.model
+    backend = resolve_backend(key, settings.backend if model is None else None)
+    config = BackendConfig(model=key, threads=settings.threads, context=settings.context,
+                           speculative=settings.speculative, spec=get_model_spec(key),
+                           options=settings.backend_options)
+    return load_chat_model(backend, config)
+
+
+def collect_roots(settings: SessionSettings, registry: SourceRegistry,
+                  project_path: Optional[Path] = None) -> List[Path]:
+    roots: List[Path] = []
+    if settings.rag_enabled:
+        roots.append(DOCS_DIR.resolve())
+    roots.extend(registry.roots())
+    roots.extend(Path(path).expanduser().resolve() for path in settings.extra_sources)
+    if project_path:
+        roots.append(project_path)
+    return list(dict.fromkeys(roots))
+
+
+class AssistantSession:
+    def __init__(self, settings: SessionSettings, llm: ChatModel, rag: LocalRAGEngine,
+                 registry: SourceRegistry, roots: List[Path], web: Optional[WebSearch] = None,
+                 emit: Callable[..., None] = print):
+        self.settings = settings
+        self.llm: Optional[ChatModel] = llm
+        self.rag = rag
+        self.registry = registry
+        self.roots = roots
+        self.web = web or WebSearch()
+        self.emit = emit
+        self.analyzer: Optional[ProjectAnalyzer] = None
+        self.applier: Optional[CodeApplier] = None
+        self.history: List[Dict[str, str]] = []
+        self.last_response = ""
+        self.model_name = settings.model
+
+    # --- 情報源とプロジェクト ---
+    def refresh_index(self, force: bool = False) -> None:
+        self.roots = collect_roots(self.settings, self.registry,
+                                   self.analyzer.project_path if self.analyzer else None)
+        if self.roots:
+            self.rag.index_roots(self.roots, force_rebuild=force)
+        else:
+            self.rag.chunks, self.rag.embeddings = [], None
+
+    def load_project(self, path: str) -> None:
+        analyzer = ProjectAnalyzer(path, rag_engine=self.rag)
+        analyzer.scan_project()
+        analyzer.generate_tree()
+        applier = CodeApplier(path)
+        self.analyzer, self.applier = analyzer, applier
+
+    # --- 生成 ---
+    def chat_messages(self, system: str, user: str, history_turns: int = 2,
+                      history_chars: int = 500) -> List[Dict[str, str]]:
+        messages = [{"role": "system", "content": system}]
+        for prior in self.history[-history_turns:] if history_turns else []:
+            messages.append({"role": prior["role"], "content": prior["content"][-history_chars:]})
+        messages.append({"role": "user", "content": user})
+        return messages
+
+    def generate(self, messages: List[Dict[str, str]], *, temperature: float,
+                 max_tokens: int = DEFAULT_MAX_TOKENS, show: bool = True, **options: Any) -> Optional[str]:
+        """ストリームで生成して表示し、全文を返す。失敗したら表示して None。
+
+        モデル一覧の `generation` は、タスクが決めた値より優先する（新しいモデルの推奨値を使うため）。
+        """
+        emit = self.emit if show else (lambda *args, **kwargs: None)
+        emit("\n[NeuraCPU] > ", end="", flush=True)
+        t_start = time.time()
+        first_token = None
+        response_text = ""
+        params: Dict[str, Any] = {"max_tokens": max_tokens, "temperature": temperature,
+                                  "frequency_penalty": 0.0, "presence_penalty": 0.0, **options}
+        params.update((get_model_spec(self.model_name) or {}).get("generation") or {})
+        try:
+            if self.llm is None:
+                raise RuntimeError("LLM が読み込まれていません (/model <キー> で読み込んでください)")
+            stream = self.llm.create_chat_completion(messages=messages, **params, stream=True)
+            for chunk in stream:
+                content = chunk["choices"][0].get("delta", {}).get("content", "")
+                if content:
+                    if first_token is None:
+                        first_token = time.time()
+                    emit(content, end="", flush=True)
+                    response_text += content
+            emit()
+            end = time.time()
+            ttft = (first_token - t_start) if first_token else end - t_start
+            try:
+                token_count = len(self.llm.tokenize(response_text.encode("utf-8"), add_bos=False))
+            except Exception:
+                token_count = max(1, len(response_text) // 2)
+            decode_time = max(0.0, end - t_start - ttft)
+            tps = token_count / decode_time if decode_time > 0 else 0.0
+            emit(f"\n[Stats: {token_count} tokens | {tps:.1f} tokens/s | TTFT: {ttft:.2f}s | total: {end - t_start:.2f}s]")
+            return response_text
+        except Exception as exc:
+            emit(f"\n[LLM] 生成エラー: {exc}")
+            return None
+
+    def record_turn(self, question: str, answer: str) -> None:
+        """回答を履歴に残し、/apply の対象にする。"""
+        self.last_response = answer
+        self.history.extend([{"role": "user", "content": question}, {"role": "assistant", "content": answer}])
+        if len(self.history) > HISTORY_LIMIT:
+            del self.history[:-HISTORY_LIMIT]
+
+    # --- モデル ---
+    def switch_model(self, model: str) -> bool:
+        """実行中にモデルを切り替える。RAM を倍使わないよう先に閉じ、失敗したら元に戻す。"""
+        previous = self.model_name
+        self._close_llm()
+        try:
+            self.llm = load_model(self.settings, model)
+            self.model_name = model
+            return True
+        except (Exception, SystemExit) as exc:
+            self.emit(f"[Model] 読み込み失敗: {exc} — {previous} に戻します")
+        try:
+            self.llm = load_model(self.settings, None if previous == self.settings.model else previous)
+        except (Exception, SystemExit) as exc:
+            self.emit(f"[Model] 元のモデルも読み込めません: {exc}")
+        return False
+
+    def _close_llm(self) -> None:
+        if self.llm is not None and hasattr(self.llm, "close"):
+            try:
+                self.llm.close()
+            except Exception:
+                pass
+        self.llm = None
+
+    def close(self) -> None:
+        for model in (self.llm, self.rag.embedding_model):
+            if model is not None and hasattr(model, "close"):
+                try:
+                    model.close()
+                except Exception:
+                    pass

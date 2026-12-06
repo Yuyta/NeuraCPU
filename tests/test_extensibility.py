@@ -1,0 +1,266 @@
+"""拡張の入口（モデル一覧、バックエンド、タスク、コマンド）が約束どおりに働くことを固定する。"""
+import json
+import threading
+from http.server import BaseHTTPRequestHandler, HTTPServer
+
+import pytest
+
+from neuracpu import model_manager
+from neuracpu.llm import (BackendConfig, available_backends, load_chat_model, register_backend,
+                          resolve_backend)
+from neuracpu.llm.base import _BACKENDS
+from neuracpu.llm.http_stream import require_loopback
+from neuracpu.llm.openai_compatible import OpenAICompatibleClient
+from neuracpu.session import AssistantSession, SessionSettings
+from neuracpu.tasks import Task, parse_request, register_task, run_request, select_task, unregister_task
+
+
+# --- モデル一覧 ---------------------------------------------------------------
+
+@pytest.fixture
+def catalog(monkeypatch):
+    monkeypatch.setattr(model_manager, "MODEL_CATALOG", dict(model_manager.MODEL_CATALOG))
+    return model_manager.MODEL_CATALOG
+
+
+def test_builtin_models_are_unchanged():
+    assert model_manager.BUILTIN_DEFAULT_MODEL == "qwen-3b"
+    assert set(model_manager.BUILTIN_MODELS) == {"qwen-3b", "r1-7b", "qwen3-4b", "bge-m3"}
+
+
+def test_user_catalog_adds_models_without_code_changes(tmp_path, catalog, capsys):
+    gguf = tmp_path / "new-model.gguf"
+    gguf.write_bytes(b"x")
+    path = tmp_path / "catalog.json"
+    path.write_text(json.dumps({
+        "my-model": {"path": str(gguf), "description": "手元の新モデル", "load_options": {"n_batch": 512}},
+        "ollama-qwen": {"backend": "openai-compatible", "server_model": "qwen3:4b", "description": "Ollama"},
+        "broken": {"description": "repo_id も path も無い"},
+    }), encoding="utf-8")
+    assert model_manager.load_user_catalog(path) == 2
+    assert "broken" in capsys.readouterr().out
+    assert model_manager.get_model_path("my-model") == gguf
+    assert resolve_backend("my-model") == "llama.cpp"
+    assert resolve_backend("ollama-qwen") == "openai-compatible"
+    assert resolve_backend("ollama-qwen", "bitnet") == "bitnet"  # 明示の指定が優先
+    assert resolve_backend("qwen-3b") == "llama.cpp"
+    model_manager.list_available_models()
+    out = capsys.readouterr().out
+    assert "[my-model]" in out and "openai-compatible (qwen3:4b)" in out
+
+
+def test_missing_local_path_is_not_downloaded(tmp_path, catalog):
+    model_manager.register_model("gone", path=str(tmp_path / "gone.gguf"))
+    with pytest.raises(FileNotFoundError):
+        model_manager.get_model_path("gone")
+
+
+# --- バックエンド -------------------------------------------------------------
+
+def test_builtin_backends_are_registered():
+    assert available_backends()[:3] == ["llama.cpp", "bitnet", "openai-compatible"]
+
+
+def test_custom_backend_can_be_registered():
+    seen = {}
+
+    @register_backend("fake-test")
+    def load(config):
+        seen["config"] = config
+        return "model-object"
+
+    try:
+        config = BackendConfig(model="m", threads=2, context=2048)
+        assert load_chat_model("fake-test", config) == "model-object"
+        assert seen["config"].threads == 2
+    finally:
+        _BACKENDS.pop("fake-test")
+
+
+def test_llama_cpp_backend_keeps_cpu_only(monkeypatch, tmp_path, catalog):
+    from neuracpu.llm import llama_cpp_backend
+
+    captured = {}
+    monkeypatch.setattr(llama_cpp_backend, "Llama", lambda **kwargs: captured.update(kwargs) or "llm")
+    gguf = tmp_path / "m.gguf"
+    gguf.write_bytes(b"x")
+    model_manager.register_model("m", path=str(gguf), load_options={"n_batch": 512, "n_gpu_layers": 99})
+    config = BackendConfig(model="m", threads=3, context=4096, speculative=False,
+                           spec=model_manager.get_model_spec("m"))
+    assert llama_cpp_backend.load_llama_cpp(config) == "llm"
+    assert captured["n_batch"] == 512 and captured["n_ubatch"] == 128
+    assert captured["n_gpu_layers"] == 0  # 一覧から上書きしても GPU は使わない
+
+
+@pytest.mark.parametrize("url", ["http://127.0.0.1:8080/v1", "http://localhost:11434/v1", "http://[::1]:8080/v1"])
+def test_loopback_servers_are_allowed(url):
+    assert require_loopback(url + "/") == url
+
+
+@pytest.mark.parametrize("url", ["http://192.168.1.5:8080/v1", "https://api.example.com/v1", "file:///etc"])
+def test_remote_servers_are_refused(url):
+    with pytest.raises(ValueError):
+        require_loopback(url)
+
+
+def test_openai_compatible_client_streams_from_a_local_server():
+    received = {}
+
+    class Handler(BaseHTTPRequestHandler):
+        def do_POST(self):
+            received["path"] = self.path
+            received["body"] = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+            self.send_response(200)
+            self.send_header("Content-Type", "text/event-stream")
+            self.end_headers()
+            for piece in ("こん", "にちは"):
+                event = {"choices": [{"delta": {"content": piece}}]}
+                self.wfile.write(f"data: {json.dumps(event)}\n\n".encode())
+            self.wfile.write(b"data: [DONE]\n\n")
+
+        def log_message(self, *args):
+            pass
+
+    server = HTTPServer(("127.0.0.1", 0), Handler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    try:
+        client = OpenAICompatibleClient(f"http://127.0.0.1:{server.server_port}/v1", "qwen3:4b")
+        chunks = list(client.create_chat_completion(messages=[{"role": "user", "content": "hi"}],
+                                                    max_tokens=8, temperature=0.5, stream=False))
+    finally:
+        server.shutdown()
+    assert "".join(c["choices"][0]["delta"]["content"] for c in chunks) == "こんにちは"
+    assert received["path"] == "/v1/chat/completions"
+    assert received["body"]["model"] == "qwen3:4b" and received["body"]["stream"] is True
+    with pytest.raises(NotImplementedError):
+        client.tokenize(b"x")
+
+
+# --- タスクとセッション --------------------------------------------------------
+
+class FakeLLM:
+    def __init__(self, reply="答え"):
+        self.reply = reply
+        self.calls = []
+
+    def create_chat_completion(self, **kwargs):
+        self.calls.append(kwargs)
+        yield {"choices": [{"delta": {"content": self.reply}}]}
+
+    def tokenize(self, data, add_bos=False):
+        return [0] * len(data)
+
+    def close(self):
+        pass
+
+
+class FakeRAG:
+    embedding_model = None
+
+    def __init__(self):
+        self.chunks = []
+
+    def refresh_if_changed(self, roots, interval_seconds=30):
+        pass
+
+    def search(self, question, top_k, candidate_k):
+        return []
+
+
+class FakeRegistry:
+    sources = []
+
+    def roots(self):
+        return []
+
+
+@pytest.fixture
+def session():
+    settings = SessionSettings(model="qwen-3b", threads=1, context=4096)
+    return AssistantSession(settings, FakeLLM(), FakeRAG(), FakeRegistry(), roots=[], emit=lambda *a, **k: None)
+
+
+def test_parse_request_strips_task_prefixes():
+    assert parse_request("/web 最新の価格").command == "/web"
+    assert parse_request("/web 最新の価格").question == "最新の価格"
+    assert parse_request("/local").command is None  # 本文の無い接頭辞は質問として扱う（従来どおり）
+    assert parse_request("ふつうの質問").question == "ふつうの質問"
+
+
+def test_default_task_answers_and_records_history(session):
+    assert run_request("/think 2+3は？", session) == "答え"
+    call = session.llm.calls[0]
+    assert call["temperature"] == 0.25 and call["max_tokens"] == 768 and call["stream"] is True
+    assert "ユーザーの質問: 2+3は？" in call["messages"][-1]["content"]
+    assert session.history[-1] == {"role": "assistant", "content": "答え"}
+    assert session.last_response == "答え"
+
+
+def test_custom_task_is_selected_by_prefix_and_by_match(session):
+    class SummaryTask(Task):
+        name = "summary-test"
+        commands = ("/summary",)
+        priority = 10
+
+        def matches(self, request, session):
+            return request.question.startswith("要約:")
+
+        def run(self, request, session):
+            return session.generate(session.chat_messages("要約してください", request.question), temperature=0.1)
+
+    register_task(SummaryTask)
+    try:
+        assert select_task(parse_request("/summary 長い文"), session).name == "summary-test"
+        assert select_task(parse_request("要約: 長い文"), session).name == "summary-test"
+        assert select_task(parse_request("ふつうの質問"), session).name == "grounded_qa"
+        assert run_request("/summary 長い文", session) == "答え"
+        assert session.llm.calls[-1]["temperature"] == 0.1
+        assert session.history == []  # 履歴に残すかはタスクが決める
+    finally:
+        unregister_task("summary-test")
+
+
+def test_model_generation_overrides_apply(session, catalog):
+    model_manager.register_model("tuned", path="x.gguf", generation={"temperature": 0.7, "top_p": 0.8})
+    session.model_name = "tuned"
+    session.generate([{"role": "user", "content": "hi"}], temperature=0.55)
+    assert session.llm.calls[-1]["temperature"] == 0.7 and session.llm.calls[-1]["top_p"] == 0.8
+
+
+def test_generation_failure_keeps_history(session):
+    class Broken(FakeLLM):
+        def create_chat_completion(self, **kwargs):
+            raise RuntimeError("boom")
+            yield
+
+    session.llm = Broken()
+    assert run_request("質問", session) is None
+    assert session.history == [] and session.last_response == ""
+
+
+def test_switch_model_restores_previous_on_failure(session, monkeypatch):
+    from neuracpu import session as session_module
+
+    loaded = []
+
+    def fake_load(settings, model=None):
+        if model == "bad":
+            raise FileNotFoundError("no file")
+        loaded.append(model)
+        return FakeLLM("復帰")
+
+    monkeypatch.setattr(session_module, "load_model", fake_load)
+    assert session.switch_model("bad") is False
+    assert loaded == [None] and session.model_name == "qwen-3b"
+    assert session.switch_model("qwen3-4b") is True
+    assert session.model_name == "qwen3-4b"
+
+
+def test_commands_dispatch_and_help(session, capsys):
+    from neuracpu.commands import QUIT, dispatch
+
+    assert dispatch(session, "/QUIT") == QUIT
+    assert dispatch(session, "/help") == "handled"
+    out = capsys.readouterr().out
+    assert "/apply" in out and "grounded_qa" in out
+    assert dispatch(session, "ふつうの質問") is None

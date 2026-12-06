@@ -20,5 +20,7 @@ docs/*_results.json
 docs/model_benchmark_results.json
 logs/
 models/.cache/
+# この PC だけのモデル一覧の追加（neuracpu/model_manager.py を参照）
+models/catalog.json
 # bench_speed.py / bench_qa.py の結果
 bench_*.json

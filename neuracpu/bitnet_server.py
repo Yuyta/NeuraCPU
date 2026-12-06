@@ -6,10 +6,11 @@ import os
 import subprocess
 import sys
 import time
-import urllib.error
 import urllib.request
 from pathlib import Path
-from typing import Any, Dict, Iterator, Optional
+from typing import Any, Dict, Iterator
+
+from .llm.http_stream import stream_chat_completions
 
 
 class BitNetServerClient:
@@ -67,27 +68,8 @@ class BitNetServerClient:
                                                 "frequency_penalty", "presence_penalty") if key in kwargs}
         payload.setdefault("model", "bitnet-local")
         payload["stream"] = True
-        request = urllib.request.Request(
-            self.base_url + "/v1/chat/completions",
-            data=json.dumps(payload, ensure_ascii=False).encode("utf-8"),
-            headers={"Content-Type": "application/json"}, method="POST")
-        try:
-            response = urllib.request.urlopen(request, timeout=300)
-        except urllib.error.URLError as exc:
-            raise RuntimeError(f"BitNetサーバーへの接続に失敗しました: {exc}") from exc
-        with response:
-            for raw_line in response:
-                line = raw_line.decode("utf-8", errors="replace").strip()
-                if not line.startswith("data:"):
-                    continue
-                data = line[5:].strip()
-                if data == "[DONE]":
-                    break
-                try:
-                    event = json.loads(data)
-                except ValueError:
-                    continue
-                yield event
+        yield from stream_chat_completions(self.base_url + "/v1/chat/completions", payload,
+                                           timeout=300, connect_error="BitNetサーバーへの接続に失敗しました")
 
     def tokenize(self, text: bytes, add_bos: bool = False):
         payload = json.dumps({"content": text.decode("utf-8", errors="replace"), "add_special": add_bos}).encode()

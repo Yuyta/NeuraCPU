@@ -25,6 +25,24 @@ uv run python main.py --source <folder-or-file> # extra local source for this ru
 uv run python main.py --project <repo>          # code-aware retrieval, tree view and /apply
 ```
 
+## Switching and adding models
+
+Models are looked up in a catalog, so a new model needs no code changes:
+
+- `--model <key-or-gguf-path>`, or set `NEURACPU_MODEL` to change the default.
+- `/model <key>` switches the model while the CLI is running; `/models` lists the catalog.
+- Add models for this computer only in `models/catalog.json` (ignored by Git), e.g. a local GGUF, a Hugging Face GGUF with recommended sampling settings, or a model served by Ollama / `llama-server`:
+
+```json
+{
+  "my-gguf":      {"path": "D:/models/new-model-Q4_K_M.gguf", "description": "new local model"},
+  "ollama-qwen3": {"backend": "openai-compatible", "server_url": "http://127.0.0.1:11434/v1",
+                   "server_model": "qwen3:4b", "description": "served by Ollama"}
+}
+```
+
+The `openai-compatible` backend only connects to loopback addresses, so prompts with local documents never leave the machine. Inference backends (`neuracpu/llm/`), tasks (`neuracpu/tasks/`) and CLI commands (`neuracpu/commands.py`) are registries too; SPEC.md §4.5–4.6 explains how to add each one. `/help` lists the registered commands and tasks.
+
 ## Local information sources
 
 `docs/` is the built-in knowledge folder and is indexed by default (it holds example documents, not project documentation). Add folders or supported files at runtime:
@@ -76,7 +94,9 @@ uv run python main.py --backend bitnet --bitnet-root <BitNet folder> --bitnet-mo
 | Path | Contents |
 |---|---|
 | `main.py`, `cli.py`, `search_server.py` | Entry points |
-| `neuracpu/` | Engine package (CLI, retrieval, extraction, Web search, model management, search server) |
+| `neuracpu/` | Engine package: CLI and commands, session, router, evidence, prompts, retrieval, extraction, Web search, model catalog, search server |
+| `neuracpu/llm/` | Inference backends (`llama.cpp`, `bitnet`, `openai-compatible`) |
+| `neuracpu/tasks/` | Tasks; the default is grounded Q&A with citations (`grounded_qa`) |
 | `scripts/` | Evaluation, benchmarks, model download, diagram generation |
 | `experiments/` | Early prototypes kept for reference (not used by the CLI) |
 | `docs/` | Built-in example knowledge and the example evaluation set |
