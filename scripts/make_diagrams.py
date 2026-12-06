@@ -74,89 +74,84 @@ class SVG:
 
 
 # ---------------------------------------------------------------- architecture.svg
-s = SVG(1200, 800, "NeuraCPU の全体構成",
-        "矢印は呼び出しの向き。点線の枠の中はすべてこの PC の CPU だけで動き、外へ出るのは検索語だけ")
-s.frame(20, 78, 870, 702, "この PC の中（CPU のみ・GPU は使わない）")
-C1, C2, C3, W = 40, 332, 635, 235
-WM = 245
-# row 1: entry points
-s.box(C1, 112, W, 62, "entry", "main.py / cli.py", ["~対話 CLI（人が使う）"], center=True)
-s.box(C2, 112, WM, 62, "entry", "scripts/", ["~評価・ベンチマーク・モデル取得"], center=True)
-s.box(C3, 112, W, 62, "entry", "search_server.py", ["~HTTP 127.0.0.1:18765（他のアプリ）"], center=True)
-# row 2
-s.box(C1, 218, W, 222, "orch", "neuracpu/cli.py", [
-    "① コマンドを判定",
-    "~   /local /web /think /apply …",
-    "② ルーター（難しさ・Web 要否）",
-    "③ 根拠の文字数を配分",
-    "④ 指示＋直近の会話＋根拠",
-    "⑤ LLM でストリーム生成",
-    "~--project: 構成ツリーとコード適用",
-])
-s.box(C2, 218, WM, 222, "cap", "neuracpu/rag_engine.py", [
-    "!ハイブリッド検索（LocalRAGEngine）",
-    "document_sources: 探索・抽出",
-    "~  PDF / Office / HTML / CSV / コード",
-    "code_index: 関数・クラス単位",
-    "BM25 ＋ BGE-M3 ＋ 構造リンク",
-    "~  → RRF で統合 → 1 資料 2 件まで",
-    "cpu_reranker（任意・ONNX）",
-])
-s.box(C3, 218, W, 222, "orch", "neuracpu/search_server.py", [
-    "LLM なし・答えは呼び出し側",
-    "POST /search ・ GET /health",
-    "索引は 250 字で細かく分割",
-    "関連が弱ければ「該当なし」",
-    "要点の行だけ抽出（既定 700 字）",
-    "Web: Brave／キーが無ければ",
-    "~       日本語版 Wikipedia",
-])
-# row 3
-s.box(C1, 488, W, 116, "cap", "LLM（生成）", [
-    "llama.cpp ＋ GGUF",
-    "~既定 Qwen2.5-3B Q4_K_M（model_manager）",
-    "BitNet.cpp（任意・bitnet_server）",
-])
-s.box(C2, 488, WM, 116, "cap", "neuracpu/web_search.py", [
-    "Brave 検索 → 上位ページを取得",
-    "公開 HTTPS のみ・robots.txt 順守",
-    "~手元の資料の中身は送らない",
-])
-# storage
-s.text(40, 640, "手元のファイル（索引・モデル・設定は Git 管理外）", size=12.5, color="#4B5563")
-s.box(C1, 652, W, 108, "store", "docs/", [
-    "組み込み資料（既定の検索対象）",
-    "~sources.json（登録した資料の場所）",
-    "~knowledge_cache.npz（埋め込み）",
-])
-s.box(C2, 652, WM, 108, "store", "利用者の資料・コード", [
-    "/addsource ・ --source ・ --project",
-    "~フォルダかファイルを指定",
-    "~30 秒ごとに変更を検知して差分索引",
-])
-s.box(C3, 652, W, 108, "store", "models/", [
-    "GGUF（LLM・BGE-M3）",
-    "~reranker の ONNX（任意）",
-    "~無ければ初回だけ自動取得",
-])
-# external
-s.text(925, 430, "外部サービス", size=14)
-s.text(925, 450, "送るのは利用者の検索語だけ", size=12, weight="400", color="#4B5563")
-s.box(925, 470, 250, 62, "ext", "Brave Search API", ["~BRAVE_SEARCH_API_KEY がある時"])
-s.box(925, 552, 250, 62, "ext", "日本語版 Wikipedia", ["~サーバーでキーが無い時（1 秒 1 回）"])
-s.box(925, 672, 250, 70, "ext", "Hugging Face", ["~モデルが無い時だけ取得"])
+# 層ごとのシステム構成図。説明は短い英語にし、細かい役割は SPEC.md の表に任せる
+s = SVG(1200, 676, "NeuraCPU architecture",
+        "Everything inside the frame runs on the local CPU. Only search queries and "
+        "first-run model downloads leave the machine.")
+X1, X2, X3, BW, BH = 200, 450, 690, 210, 72  # 3 columns, box size
+MID = [X1 + BW / 2, X2 + BW / 2, X3 + BW / 2]
+
+
+def band(y, h, label):
+    s.parts.append(f'<rect x="28" y="{y}" width="888" height="{h}" rx="10" fill="#F9FAFB" '
+                   f'stroke="#E5E7EB"/>')
+    s.text(44, y + h / 2 + 5, label, size=13.5, color="#4B5563")
+
+
+# clients (outside the machine boundary of NeuraCPU itself)
+s.text(44, 109, "Clients", size=13.5, color="#4B5563")
+s.box(X1, 76, BW, 56, "note", "User", ["~terminal"], size=12, center=True)
+s.box(X2, 76, BW, 56, "note", "Other apps", ["~e.g. PiCar-X"], size=12, center=True)
+s.box(X3, 76, BW, 56, "note", "Developer", ["~evaluation"], size=12, center=True)
+
+s.frame(20, 148, 904, 484, "Local PC  ·  CPU only, no GPU")
+band(176, 96, "Interface")
+band(284, 108, "Core")
+band(404, 96, "Inference")
+band(512, 96, "Data")
+
+# interface
+s.box(X1, 188, BW, BH, "entry", "CLI", ["main.py · cli.py", "~interactive chat"], size=12, center=True)
+s.box(X2, 188, BW, BH, "entry", "HTTP Search API", ["search_server.py · :18765", "~no LLM, caller answers"],
+      size=12, center=True)
+s.box(X3, 188, BW, BH, "entry", "Scripts", ["scripts/", "~benchmarks · evaluation"], size=12, center=True)
+
+# core: the two search services are grouped
+s.parts.append('<rect x="442" y="294" width="466" height="88" rx="12" fill="none" stroke="#D4911A" '
+               'stroke-width="1.2" stroke-dasharray="5 4"/>')
+s.box(X1, 302, BW, BH, "orch", "Chat orchestrator", ["router · prompt · citations", "~neuracpu/cli.py"],
+      size=12, center=True)
+s.box(X2, 302, BW, BH, "cap", "Retrieval engine", ["BM25 + dense + RRF", "~rag_engine.py"],
+      size=12, center=True)
+s.box(X3, 302, BW, BH, "cap", "Web search", ["Brave · Wikipedia (ja)", "~web_search.py"], size=12, center=True)
+
+# inference
+s.box(X1, 416, BW, BH, "orch", "LLM runtime", ["llama.cpp · Qwen2.5-3B", "~BitNet.cpp optional"],
+      size=12, center=True)
+s.box(X2, 416, BW, BH, "orch", "Embeddings", ["BGE-M3 · llama.cpp", "~ONNX reranker optional"],
+      size=12, center=True)
+
+# data
+s.box(X1, 524, BW, BH, "store", "Models", ["models/ · GGUF · ONNX", "~not in Git"], size=12, center=True)
+s.box(X2, 524, BW, BH, "store", "Index cache", ["*.npz vectors", "~not in Git"], size=12, center=True)
+s.box(X3, 524, BW, BH, "store", "Documents", ["docs/ · added folders", "~code (--project)"],
+      size=12, center=True)
+
+# external services
+s.text(950, 262, "External services", size=13.5)
+s.text(950, 280, "query text only", size=12, weight="400", color="#4B5563")
+s.box(950, 292, 230, 56, "ext", "Brave Search API", ["~when API key is set"], size=12)
+s.box(950, 352, 230, 56, "ext", "Wikipedia (ja)", ["~HTTP API without key"], size=12)
+s.box(950, 524, 230, 56, "ext", "Hugging Face", ["~model download"], size=12)
+
 # arrows
-s.arrow([(C1 + W / 2, 174), (C1 + W / 2, 216)])
-s.arrow([(C3 + W / 2, 174), (C3 + W / 2, 216)])
-s.arrow([(C2 + WM / 2, 174), (C2 + WM / 2, 216)], "直接利用", C2 + WM / 2 + 8, 200)
-s.arrow([(C1 + W, 318), (C2 - 2, 318)], "検索", C1 + W + 12, 310)
-s.arrow([(C3, 318), (C2 + WM + 2, 318)], "検索", C3 - 12, 310, anchor="end")
-s.arrow([(C1 + W / 2, 440), (C1 + W / 2, 486)], "生成", C1 + W / 2 + 8, 468)
-s.arrow([(C1 + W - 10, 440), (C2 - 2, 520)], "Web", C1 + W + 2, 470)
-s.arrow([(C3 + 20, 440), (C2 + WM + 2, 520)], "kind=web", C3 + 14, 474)
-s.arrow([(C2 + WM, 530), (923, 501)], "検索語", 760, 506)
-s.arrow([(C3 + W / 2 - 40, 440), (C3 + W / 2 - 40, 583), (923, 583)], None)
-s.arrow([(C3 + W, 706), (923, 706)], "初回", 907, 698, dashed=True, anchor="middle")
+for x in MID:
+    s.arrow([(x, 132), (x, 186)])
+s.arrow([(MID[0], 260), (MID[0], 300)])
+s.arrow([(MID[1], 260), (MID[1], 292)])
+s.arrow([(MID[2], 260), (MID[2], 292)])
+s.arrow([(X1 + BW, 338), (440, 338)])
+s.arrow([(MID[0], 374), (MID[0], 414)])
+s.arrow([(MID[1], 374), (MID[1], 414)])
+s.arrow([(MID[0], 488), (MID[0], 522)])
+s.arrow([(MID[1], 488), (MID[1], 522)])
+s.arrow([(X2 + BW - 20, 374), (X2 + BW - 20, 398), (MID[2], 398), (MID[2], 522)])
+s.arrow([(X3 + BW, 320), (948, 320)])
+s.arrow([(X3 + BW, 366), (948, 366)])
+s.arrow([(MID[0], 596), (MID[0], 620), (1065, 620), (1065, 582)], "first run only", 1075, 606,
+        dashed=True)
+s.text(28, 660, "Solid arrow: call  ·  Dashed arrow: download on first run  ·  "
+       "Details of each part: SPEC.md §1", size=12, weight="400", color="#6B7280")
 s.save("architecture.svg")
 
 # ---------------------------------------------------------------- query_flow.svg
