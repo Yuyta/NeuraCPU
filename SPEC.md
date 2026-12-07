@@ -189,19 +189,57 @@ uv run python main.py [オプション]      # cli.py でも同じ
 
 ### 4.3 検索サーバーの HTTP API
 
-起動の引数と HTTP の形が、呼び出し側との約束です。変える時は呼び出し側（PiCar-X の `python/src/neuracpu/client.py`）も合わせます。呼び出し側は `<NeuraCPU>/.venv` の Python で `<NeuraCPU>/search_server.py` を、作業フォルダを NeuraCPU にして起動します。
+起動の引数・出力の文言と HTTP の形が、呼び出し側との約束です。変える時は呼び出し側（PiCar-X の `python/src/neuracpu/launcher.py`・`client.py`・`ollama_model.py`）も合わせます。テストは `tests/test_service_commands.py` と `tests/test_search_server.py`。
+
+#### 起動（`python -m neuracpu serve`）
+
+呼び出し側は NeuraCPU の場所だけを知り、作業フォルダを NeuraCPU にして次の形で起動します。`.venv` の場所や `search_server.py` の置き場所は知らなくてよい形です。
 
 ```powershell
-.\.venv\Scripts\python.exe search_server.py --port 18765 --cache-file <索引.npz> --source <資料> [--source ...] [--threads 4] [--profile <設定.toml>]
+uv run --project <NeuraCPU の場所> --no-sync python -X utf8 -m neuracpu serve --port 18765 --instance <使う側の名前> [--profile <設定.toml>] [--owner-pid <使う側の PID>] --source <資料> [--source ...]
 ```
+
+- `--no-sync`: 起動の時に依存の入れ直しやネットワークへの接続をしない。`-X utf8`: 記録と文書の読み取りを UTF-8 にする（serve 自身も標準出力・標準エラーを UTF-8 にする）
+- 呼び出し側の `VIRTUAL_ENV` は外して起動する（別の仮想環境の中から呼ぶと uv が警告を出す）
+- 標準出力・標準エラーは呼び出し側が受けてよい。準備ができると `[neuracpu] ready on 127.0.0.1:<port> ... instance=<名前> profile=<ID> cache=<索引>` を1行出す
+- **止め方（Windows）**: uv だけを止めると、検索サーバーのプロセスが残ってポートを掴み続ける（2026-12-07 に確認）。呼び出し側はプロセスの木ごと止める（`taskkill /PID <uv の PID> /T /F`）。加えて `--owner-pid` に自分の PID を渡すと、呼び出し側が落ちた時も約2秒で検索サーバーが自分で止まる
 
 | 引数 | 既定 |
 |---|---|
 | `--source` | なし（複数可） |
-| `--cache-file` | 作業フォルダの `neuracpu_index.npz` |
+| `--instance` | `default`。小文字の英数字・`_`・`-` の40文字まで（先頭は英数字）。索引のフォルダ名に使う |
+| `--data-dir` | NeuraCPU の `data/`（Git 管理外）。索引は `<data-dir>/search/<instance>/index.<設定の ID>.npz` |
+| `--profile` | なし（省略時は現行の既定値） |
+| `--owner-pid` | なし。指定するとそのプロセスが終わった時に止まる |
 | `--port` | `18765` |
 | `--threads` | `4`（埋め込みのスレッド数） |
-| `--profile` | なし（省略時は現行の既定値） |
+| `--cache-file` | なし。移行期間の互換で、指定すると索引の場所を直接決める（`--instance`・`--data-dir` は使わない） |
+
+起動に失敗した時の出力（呼び出し側はこの文言で利用者への案内を決める）:
+
+| 状況 | 出力 | 終了コード |
+|---|---|---:|
+| プロファイルの値が正しくない | `... error: 検索プロファイルを読み込めません: <理由>` | 2 |
+| `--instance` の名前が正しくない | `... error: --instance は小文字の英数字・_・- の40文字までに...` | 2 |
+| 依存が入っていない（`uv sync` 前。`--no-sync` だと uv が空の `.venv` を作ってから失敗する） | `[neuracpu] error: NeuraCPU の依存が入っていません（<モジュール>）。NeuraCPU のフォルダで uv sync を実行してください` | 3 |
+| NeuraCPU が古く `serve` がない（2026-12-07 より前） | `No module named neuracpu.__main__; 'neuracpu' is a package and cannot be directly executed` | 1 |
+| コマンドの打ち間違い | `python -m neuracpu: error: 不明なコマンド '<名前>'（serve / ollama-register）` | 2 |
+
+移行期間の互換として、これまでの起動（`.\.venv\Scripts\python.exe search_server.py --port 18765 --cache-file <索引.npz> --source <資料> [--profile <設定.toml>]`）もそのまま使えます。
+
+#### Ollama への登録（`python -m neuracpu ollama-register`）
+
+```powershell
+uv run --project <NeuraCPU の場所> --no-sync python -X utf8 -m neuracpu ollama-register --model qwen-3b --name neuracpu-qwen2.5-3b [--ollama-url http://127.0.0.1:11434]
+```
+
+- モデル一覧（`neuracpu/model_manager.py`）のキーから GGUF を探し、`ollama create` で登録する。ダウンロードはしない
+- Modelfile は `FROM <GGUF の場所>` の1行だけ（TEMPLATE・PARAMETER・SYSTEM は足さない。モデルの振る舞いを変えないため）。置き場所は `data/ollama/`
+- `name` と `name:latest` のどちらかがあれば何もしない
+- `--ollama-url` は確認に使い、`ollama create` へは環境変数 `OLLAMA_HOST` として渡す（既定は `OLLAMA_BASE_URL`、なければ `http://127.0.0.1:11434`）
+- 標準出力の最後の行に JSON を1行出す: `{"ok": bool, "status": "exists" | "created" | "missing_model" | "ollama_unavailable" | "failed", "name": "...", "message": "..."}`。終了コードは `ok` なら 0、それ以外は 1。登録には数分かかることがある
+
+#### 検索プロファイル
 
 `--profile` は TOML 形式の起動時設定です。例は `docs/search_profile.example.toml` にあります。未指定の項目は現在の既定値を使います。
 
@@ -214,11 +252,11 @@ uv run python main.py [オプション]      # cli.py でも同じ
 | `strong_dense` | `0.62` | 語検索スコアに関係なく採用する密ベクトル類似度 |
 | `table_cells` | `false` | HTML表のセルを区切る。省略時は従来互換として `NEURACPU_TABLE_CELLS` を参照 |
 
-プロファイルを指定すると、`--cache-file` のベース名に設定値から作った短い ID を付け、設定ごとに索引キャッシュを分けます。たとえば `index.npz` は `index.<profile-id>.npz` になります。プロファイルを省略した場合は、これまでどおり指定したキャッシュパスをそのまま使います。検索結果の根拠文字数は起動設定ではなく、`POST /search` の `max_chars`（省略時700）で要求ごとに指定します。
+`serve` の索引は、プロファイルの有無にかかわらず `<data-dir>/search/<instance>/index.<設定の ID>.npz` に置きます。`--cache-file` を使う互換の起動では、プロファイルを指定した時だけベース名に ID を付け（`index.npz` → `index.<profile-id>.npz`）、省略した時は指定したパスをそのまま使います。検索結果の根拠文字数は起動設定ではなく、`POST /search` の `max_chars`（省略時700）で要求ごとに指定します。
 
-- `GET /health` → `{"ok": true, "api": "1.1", "features": ["profile"], "profile": "<id>", "chunks": 25, "sources": ["manual.html"], "web": "wikipedia", "index_seconds": 3.1}`
+- `GET /health` → `{"ok": true, "api": "1.1", "features": ["profile", "serve"], "profile": "<id>", "chunks": 25, "sources": ["manual.html"], "web": "wikipedia", "index_seconds": 3.1}`
   - `api`: HTTP の約束の版。major（`1`）は互換性のない変更の時だけ上げる。使う側は major が違えば使わない。`api` がない古いサーバーは `1.0` とみなす
-  - `features`: 起動時に使える機能（`profile` = `--profile` を受け付ける）
+  - `features`: この NeuraCPU で使える機能（`profile` = `--profile` を受け付ける、`serve` = `python -m neuracpu serve` で起動できる）
   - `profile`: 実際に使っている検索設定の ID。プロファイル省略時も既定値から作る。値が同じなら設定も同じ
 - `POST /search`
   - 要求: `{"kind": "local" | "web", "query": "...", "max_chars": 700, "top_k": 3}`（`query` は 500 字まで、`max_chars` は 200〜4000、`top_k` は 1〜8 でローカルだけ、本文は 64 KB まで）
@@ -309,7 +347,9 @@ class SummaryTask(Task):
 | `docs/sources.json` | `/addsource` | 登録した資料のパスと名前だけ（中身は複製しない） |
 | `models/catalog.json` | 利用者が書く | この PC だけのモデル一覧の追加（[4.5](#45-モデル)） |
 | `docs/knowledge_cache.npz` | CLI | チャンク ID・内容のハッシュ・埋め込み |
-| `<作業フォルダ>/neuracpu_index.npz` など | 検索サーバー（`--cache-file`） | 同上 |
+| `data/search/<instance>/index.<設定の ID>.npz` | 検索サーバー（`serve`） | 同上 |
+| `--cache-file` で指定した場所 | 検索サーバー（移行期間の互換の起動） | 同上 |
+| `data/ollama/<名前>.Modelfile` | `ollama-register` | 同上 |
 | `.neuracpu_eval_cache.npz`、`.neuracpu_answer_eval_cache.npz`、`rag_cache_*.npz` | 評価スクリプト | 同上 |
 | `docs/*_results.json`、`bench_*.json` | 評価スクリプト | 計測の結果 |
 | `<BitNet のフォルダ>/logs/neuracpu-server.log` | BitNet | サーバーのログ |

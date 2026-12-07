@@ -24,3 +24,5 @@ models/.cache/
 models/catalog.json
 # bench_speed.py / bench_qa.py の結果
 bench_*.json
+# サービスの実行データ（使う側ごとの検索の索引、Ollama 登録用の Modelfile）
+/data/
