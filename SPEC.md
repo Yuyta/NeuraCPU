@@ -374,7 +374,7 @@ class SummaryTask(Task):
 | `scripts/retrieval_eval.py` | 検索だけ（Recall@k・MRR・nDCG）。LLM は使わない | `uv run python scripts/retrieval_eval.py --source docs --gold docs/rag_eval.example.jsonl --k 5` |
 | `scripts/rag_eval.py` | 期待する語の一致、引用 ID の妥当性、正解資料の被覆、TTFT・tokens/s | `uv run python scripts/rag_eval.py --source docs --gold docs/rag_eval.example.jsonl --model qwen-3b` |
 | `scripts/benchmark_models.py` | モデル × スレッド数の読み込み時間・TTFT・tokens/s・RSS・CPU 使用率（`--bitnet-root` で BitNet も） | `uv run python scripts/benchmark_models.py --models qwen-3b,qwen3-4b --threads 1,2,4,6,8,12` |
-| `scripts/bench_speed.py` | 同じ質問での生成速度を llama-cpp-python と Ollama で比較 | `.\.venv\Scripts\python.exe scripts\bench_speed.py` |
+| `scripts/bench_speed.py` | 同じ質問での生成速度を llama-cpp-python と Ollama で比較（会話 Agent の指示は中立の文。2026-12-07 より前の結果は PiCar-X に近い指示で測った。アプリの指示は `--agent-system-file`） | `.\.venv\Scripts\python.exe scripts\bench_speed.py` |
 | `scripts/bench_qa.py` | 検索付き回答の正確さと待ち時間（`--qa-file` で他のアプリの資料も） | `.\.venv\Scripts\python.exe scripts\bench_qa.py` |
 
 評価用の JSONL は 1 行 1 問で、`query`、`relevant_sources`（検索で出てほしいファイル名）、`expected_contains`（回答に含まれてほしい語）を持ちます。
@@ -438,7 +438,8 @@ class SummaryTask(Task):
 ollama create neuracpu-qwen2.5-3b -f <Modelfile>
 .\.venv\Scripts\python.exe scripts\bench_speed.py --output bench_speed.json
 # 他のアプリの資料も測る時（PiCar-X は python フォルダで uv run python -m src.neuracpu.eval_data --write-qa <出力.json>）
-.\.venv\Scripts\python.exe scripts\bench_qa.py --output bench_qa.json --qa-file <質問.json> --source <資料>
+# アプリの検索プロファイルと短い指示は、アプリ側のファイルを渡す（NeuraCPU にアプリ固有の値を持たない）
+.\.venv\Scripts\python.exe scripts\bench_qa.py --output bench_qa.json --qa-file <質問.json> --source <資料> [--profile <検索設定.toml>] [--system-file <指示.txt>]
 ```
 
 ## 8. 設計の判断

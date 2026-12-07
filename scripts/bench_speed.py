@@ -1,4 +1,4 @@
-"""NeuraCPU の生成速度を、Ollama と同じ質問で比べる（質問は PiCar-X の会話 Agent を模したもの）。
+"""NeuraCPU の生成速度を、Ollama と同じ質問で比べる（質問は会話 Agent を模したもの）。
 
 NeuraCPU の仮想環境で実行する（llama-cpp-python が必要）。他のアプリには依存しない。
 
@@ -7,7 +7,10 @@ NeuraCPU の仮想環境で実行する（llama-cpp-python が必要）。他の
 測る構成:
 - neuracpu_default: NeuraCPU の CLI と同じ設定（Qwen2.5-3B Q4_K_M、4スレッド、Prompt Lookup 投機的デコード）
 - llama_cpp_t*: 同じモデルで Prompt Lookup を切り、スレッド数だけを変える
-- ollama:*: Ollama の HTTP API。同じ GGUF を登録したモデルと、PiCar-X 既定の qwen3.5:4b-text
+- ollama:*: Ollama の HTTP API（--ollama-models）。同じ GGUF を登録したモデルと、比較用の qwen3.5:4b-text
+
+アプリの実際の固定指示で測る時は --agent-system-file に UTF-8 の文章を渡す（NeuraCPU にアプリ固有の
+指示を持たない）。
 
 結果は数値と固定の質問への応答だけで、個人情報は含まない。
 """
@@ -27,23 +30,28 @@ from typing import Callable, Dict, List
 
 # localhost だと Windows では IPv6 を先に試し、毎回約2秒待たされた
 OLLAMA_URL = "http://127.0.0.1:11434"
-# PiCar-X のローカル Agent の固定指示とほぼ同じ長さ（約700トークン）の指示
+# 会話 Agent の固定指示を模した、約700トークンの指示（特定のアプリの人格を持たない）。
+# 発言を読んで行動を1つ選ぶ形は、ロボットや家電の会話 Agent に共通する。
+# アプリの実際の指示で測る時は --agent-system-file で替える。
+# 2026-12-07 より前の結果は PiCar-X の指示に近い文で測ったので、agent_turn* は直接比べない
 AGENT_SYSTEM = (
-    "あなたは小型ロボットカー PiCar-X です。発言を読み、JSON を1つだけ出力します。\n"
-    "action の意味:\n- forward: 前進する\n- backward: 後退する\n"
-    "- left, right, center: 舵を左、右、中央にする\n"
-    "- stop: 止まる。「待って」「やめて」「動かないで」も含む\n"
+    "あなたは家庭用の会話アシスタントです。発言を読み、JSON を1つだけ出力します。\n"
+    "action の意味:\n- timer: タイマーをかける。minutes に分を入れる\n"
+    "- alarm: 目覚ましをかける。time に時刻（HH:MM）を入れる\n"
+    "- light_on, light_off: 部屋の明かりをつける、消す\n"
+    "- cancel: 今の操作をやめる。「待って」「やめて」「止めて」も含む\n"
     "- remember: 事実を覚える。key に短い見出し、value に内容を入れる\n"
-    "- forget: 事実を忘れる。key に見出しを入れる\n- look: カメラで前を見て、見える物を答える\n"
+    "- forget: 事実を忘れる。key に見出しを入れる\n- schedule: 予定を確かめて答える\n"
     "- search_local: 手元の資料を調べて答える\n- search_web: Web で最新の情報を調べて答える\n"
     "- reply: 上のどれでもない会話。text に短い日本語で答える\n"
-    "動かすのは、今動くように頼まれた時だけです。電池やセンサーの値は分かりません。\n"
-    '例:\n少し前に進んで → {"action":"forward"}\nバックして → {"action":"backward"}\n'
-    '右に曲がって → {"action":"right"}\n危ないからやめて → {"action":"stop"}\n'
-    '前に何がある？ → {"action":"look"}\n'
+    "操作するのは、今するように頼まれた時だけです。家電の状態やセンサーの値は分かりません。\n"
+    '例:\n3分たったら教えて → {"action":"timer","minutes":3}\n'
+    '明日の朝7時に起こして → {"action":"alarm","time":"07:00"}\n'
+    '電気をつけて → {"action":"light_on"}\nやっぱりやめて → {"action":"cancel"}\n'
+    '今日の予定は？ → {"action":"schedule"}\n'
     '私の名前はたろうです。覚えておいて → {"action":"remember","key":"ユーザーの名前","value":"たろう"}\n'
     '前回の旅行は楽しかったね → {"action":"reply","text":"楽しかったですね。"}\n'
-    '緊急停止の解除方法は？ → {"action":"search_local"}\n'
+    'エラー E12 の直し方は？ → {"action":"search_local"}\n'
     '今日のニュースを教えて → {"action":"search_web"}\n'
 )
 RAG_CONTEXT_FILES = ("troubleshooting_playbook.md", "ai_system_guidelines.md")
@@ -56,7 +64,7 @@ CASES = [
         "こんにちは！今日は何をして遊ぼうか？",
         96,
     ),
-    ("agent_turn1", AGENT_SYSTEM, "少し右に曲がりながら前に進んで", 48),
+    ("agent_turn1", AGENT_SYSTEM, "5分たったら電気を消して", 48),
     # 固定の指示が同じなら、2回目は先頭の読み直しが省ける（プレフィックスキャッシュ）
     ("agent_turn2", AGENT_SYSTEM, "好きな食べ物は何？", 48),
     ("rag_answer", None, "推論が遅いときに最初に確認することを3つ挙げてください。", 160),
@@ -280,11 +288,20 @@ def main():
     parser.add_argument("--ollama-models", default="neuracpu-qwen2.5-3b,qwen3.5:4b-text")
     parser.add_argument("--skip", default="", help="省く構成名のカンマ区切り")
     parser.add_argument("--output", default="bench_speed.json")
+    parser.add_argument("--agent-system-file", default=None, help="agent_turn* の固定指示（UTF-8）")
     args = parser.parse_args()
 
     root = Path(args.neuracpu_root)
     model = str(root / "models" / "qwen2.5-3b-instruct-q4_k_m.gguf")
-    cases = [(n, s if s is not None else rag_system(root), u, m) for n, s, u, m in CASES]
+    agent_system = (
+        Path(args.agent_system_file).read_text(encoding="utf-8").strip()
+        if args.agent_system_file
+        else AGENT_SYSTEM
+    )
+    cases = [
+        (n, agent_system if s is AGENT_SYSTEM else s if s is not None else rag_system(root), u, m)
+        for n, s, u, m in CASES
+    ]
     skip = set(filter(None, args.skip.split(",")))
     configs = [("neuracpu_default", lambda: LlamaRunner(model, 4, True, 256, 128))]
     for t in [int(x) for x in args.threads.split(",") if x]:

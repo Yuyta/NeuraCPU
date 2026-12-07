@@ -113,8 +113,9 @@ PiCar-Xが知識として使うOllamaモデル（NEURACPU_KNOWLEDGE_MODEL、既�
 - 手順4: `python -m neuracpu ollama-register --model <キー> --name <名前>`を足した。FROMの1行だけのModelfileで登録し、結果をJSONの1行で返す。使う側はGGUFのパスを持たない。
 - 起動失敗の文言（依存なし・古いNeuraCPU・プロファイルの値・名前）をSPEC.md「4.3」に固定し、使う側が理由を案内できるようにした。
 - PiCar-X側の切り替え（launcher.pyとollama_model.py）はPiCar-Xのセッションが行う。
+- 手順3: bench_qa.pyの短い指示とbench_speed.pyの会話Agentの指示を、特定のアプリの人格を持たない文にした。アプリの条件で測る時は、bench_qa.pyの`--profile`（検索プロファイル）と`--system-file`（指示）、bench_speed.pyの`--agent-system-file`でアプリ側のファイルを渡す。bench_qa.pyの細かい索引は、検索サーバーの定数ではなくプロファイルの値で切る。
 
-未実施: 手順1の3段目（NeuraCPU自身の評価資料で既定値を決め直す）、手順2、手順3（ベンチマークからPiCar-X固有の指示を外す）、手順5。
+未実施: 手順1の3段目（NeuraCPU自身の評価資料で既定値を決め直す）、手順2、手順3の残り（PiCar-X側が自分の指示とプロファイルを渡して測る手順をそろえる）、手順5。
 
 ## 全体の完了条件
 
