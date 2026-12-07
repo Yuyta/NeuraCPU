@@ -14,7 +14,8 @@ NeuraCPU の仮想環境で動かす（llama-cpp-python と文書の読み込み
 
 POST /search {"kind": "local" | "web", "query": "...", "max_chars": 700}
   -> {"ok": true, "results": [{"title", "source", "locator", "url", "text"}], "provider": "..."}
-GET /health -> {"ok": true, "chunks": 25, "web": "wikipedia"}
+GET /health -> {"ok": true, "api": "1.1", "features": ["profile"], "profile": "<id>",
+                "chunks": 25, "web": "wikipedia"}
 """
 
 from __future__ import annotations
@@ -47,6 +48,11 @@ STRONG_DENSE = 0.62
 CHUNK_CHARS = 250
 CHUNK_OVERLAP = 60
 USER_AGENT = "NeuraCPU/0.1 (local assistant)"
+# HTTP の約束の版。major は互換性のない変更の時だけ上げる（使う側は major が違えば使わない）。
+# 1.0: /health と /search。1.1: /health に api・features・profile を追加
+API_VERSION = "1.1"
+# /health で知らせる、起動時に使える機能
+FEATURES = ("profile",)
 WIKIPEDIA_API = "https://ja.wikipedia.org/w/api.php"
 
 
@@ -525,6 +531,21 @@ class Service:
         return items
 
 
+def health_payload(service) -> Dict:
+    """GET /health の応答。項目は足すだけにし、消したり意味を変えたりしない"""
+    return {
+        "ok": True,
+        "api": API_VERSION,
+        "features": list(FEATURES),
+        # 実際に使っている検索設定の ID（索引キャッシュの名前と同じ）。同じ値なら同じ設定
+        "profile": service.profile.cache_id,
+        "chunks": len(service.rag.chunks),
+        "sources": [p.name for p in service.sources],
+        "web": service.web.name,
+        "index_seconds": round(service.index_seconds, 1),
+    }
+
+
 def make_handler(service: Service):
     class Handler(BaseHTTPRequestHandler):
         def log_message(self, *_):
@@ -541,16 +562,7 @@ def make_handler(service: Service):
         def do_GET(self):
             if self.path != "/health":
                 return self._send(404, {"ok": False})
-            self._send(
-                200,
-                {
-                    "ok": True,
-                    "chunks": len(service.rag.chunks),
-                    "sources": [p.name for p in service.sources],
-                    "web": service.web.name,
-                    "index_seconds": round(service.index_seconds, 1),
-                },
-            )
+            self._send(200, health_payload(service))
 
         def do_POST(self):
             if self.path != "/search":

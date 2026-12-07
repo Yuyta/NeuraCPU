@@ -216,7 +216,10 @@ uv run python main.py [オプション]      # cli.py でも同じ
 
 プロファイルを指定すると、`--cache-file` のベース名に設定値から作った短い ID を付け、設定ごとに索引キャッシュを分けます。たとえば `index.npz` は `index.<profile-id>.npz` になります。プロファイルを省略した場合は、これまでどおり指定したキャッシュパスをそのまま使います。検索結果の根拠文字数は起動設定ではなく、`POST /search` の `max_chars`（省略時700）で要求ごとに指定します。
 
-- `GET /health` → `{"ok": true, "chunks": 25, "sources": ["manual.html"], "web": "wikipedia", "index_seconds": 3.1}`
+- `GET /health` → `{"ok": true, "api": "1.1", "features": ["profile"], "profile": "<id>", "chunks": 25, "sources": ["manual.html"], "web": "wikipedia", "index_seconds": 3.1}`
+  - `api`: HTTP の約束の版。major（`1`）は互換性のない変更の時だけ上げる。使う側は major が違えば使わない。`api` がない古いサーバーは `1.0` とみなす
+  - `features`: 起動時に使える機能（`profile` = `--profile` を受け付ける）
+  - `profile`: 実際に使っている検索設定の ID。プロファイル省略時も既定値から作る。値が同じなら設定も同じ
 - `POST /search`
   - 要求: `{"kind": "local" | "web", "query": "...", "max_chars": 700, "top_k": 3}`（`query` は 500 字まで、`max_chars` は 200〜4000、`top_k` は 1〜8 でローカルだけ、本文は 64 KB まで）
   - 応答: `{"ok": true, "provider": "local" | "brave" | "wikipedia", "results": [...], "ms": 12.3}`
