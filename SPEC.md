@@ -376,6 +376,7 @@ class SummaryTask(Task):
 | `scripts/benchmark_models.py` | モデル × スレッド数の読み込み時間・TTFT・tokens/s・RSS・CPU 使用率（`--bitnet-root` で BitNet も） | `uv run python scripts/benchmark_models.py --models qwen-3b,qwen3-4b --threads 1,2,4,6,8,12` |
 | `scripts/bench_speed.py` | 同じ質問での生成速度を llama-cpp-python と Ollama で比較（会話 Agent の指示は中立の文。2026-12-07 より前の結果は PiCar-X に近い指示で測った。アプリの指示は `--agent-system-file`） | `.\.venv\Scripts\python.exe scripts\bench_speed.py` |
 | `scripts/bench_qa.py` | 検索付き回答の正確さと待ち時間（`--qa-file` で他のアプリの資料も） | `.\.venv\Scripts\python.exe scripts\bench_qa.py` |
+| `scripts/bench_search_profile.py` | 検索サーバーの設定ごとの当たり（`/search` と同じ処理で、根拠に答えが入るか・「答えなし」の判定）。LLM は使わない。資料は決まった版の NeuraCPU 自身の文書、質問は `scripts/search_qa.jsonl`（52問、うち答えなし14問、調整用と確認用に半分ずつ） | `uv run python scripts/bench_search_profile.py` |
 
 評価用の JSONL は 1 行 1 問で、`query`、`relevant_sources`（検索で出てほしいファイル名）、`expected_contains`（回答に含まれてほしい語）を持ちます。
 
@@ -431,6 +432,20 @@ class SummaryTask(Task):
 
 この程度の小さな資料では BGE-M3 の上乗せは見られませんでした。資料が増えて言い換えが多くなると効く可能性があるので残しています。
 
+**検索サーバーの既定の設定**（`bench_search_profile.py`、2026-12-08。資料は NeuraCPU の README・SPEC・`docs/` の例、答えのある質問38・ない質問14）
+
+| チャンク（文字・重なり） | 根拠に答えが入った数 | 今のしきい値で見つけた数 | 今のしきい値で「答えなし」とした数 |
+|---|---|---|---|
+| 200・50 | 30/38 | 27/38 | 6/14 |
+| **250・60（既定）** | **31/38** | 27/38 | 4/14 |
+| 300・75 | 30/38 | 25/38 | 7/14 |
+| 400・100 | 27/38 | 23/38 | 6/14 |
+| 500・120 | 26/38 | 20/38 | 5/14 |
+| 700・100 | 30/38 | 20/38 | 7/14 |
+
+- 既定値は変えない。250 文字は根拠に答えが入る数が最も多い。
+- しきい値（`min_dense`・`min_sparse`・`strong_dense`）は、同じ話題の資料では答えのある質問とない質問の類似度が重なる（どちらも 0.43〜0.69）。調整用の質問で選び直すと、確認用の質問で「答えなし」は 2/7 → 5/7 に増えたが、見つけた数が 12/19 → 7/19 に減った。しきい値で外せるのは、天気など話題の違う質問だけ。
+
 ### 7.3 再現方法
 
 ```powershell
@@ -457,6 +472,7 @@ ollama create neuracpu-qwen2.5-3b -f <Modelfile>
 - 画像や画像だけの PDF の文字認識（OCR）はしない。
 - Dense 検索は全件計算なので、小〜中規模の索引向け。
 - 引用した文が主張を支えているかは自動では証明できない（人の確認が要る）。
+- 検索サーバーの「資料に答えなし」の判定は類似度のしきい値だけで決めるので、資料と同じ話題で資料に書かれていない質問（例: 「Docker で動かす手順」）には根拠を返してしまう（[7.2](#72-計測結果の要約)）。使う側は根拠に答えがあるかを自分でも確かめる。
 - [7.2](#72-計測結果の要約) の結果では、CLI の既定（Prompt Lookup 有効、`--threads` は最大 4）は最速ではない。既定は変えていないので、速さが必要なら `--no-speculative --threads 8` などを試し、`scripts/benchmark_models.py` で確かめる。
 - CLI の指示は 3B のモデルには長く、復唱する失敗がある。検索サーバーの改良版（短い指示・要点だけの根拠）の考え方を CLI に入れるのは今後の課題（`prompts.py` の差し替えか、別のタスクとして比べられる）。
 - 3〜4B のモデルは、資料の言葉を使っていても逆の意味に読み違えることがある。

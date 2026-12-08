@@ -1,0 +1,274 @@
+"""検索サーバーの設定（検索プロファイル）ごとに、/search と同じ処理で検索の当たりを測る。LLM は使わない。
+
+NeuraCPU の既定の検索プロファイルを決めるための評価。資料は NeuraCPU 自身の文書
+（README.md・SPEC.md・docs/ の例の資料）を、決まった版（--corpus-rev）から取り出して使う。
+文書が後で変わっても、同じ質問と同じ資料で測り直せる。
+
+    uv run python scripts/bench_search_profile.py
+    uv run python scripts/bench_search_profile.py --chunks 250:60,400:100 --output data/bench/profile.json
+    uv run python scripts/bench_search_profile.py --source <資料> --gold <質問.jsonl> --corpus-rev ""
+
+質問（scripts/search_qa.jsonl）は1行1問で、retrieval_eval.py と同じ形に split を足したもの:
+- query、relevant_sources（出てほしいファイル名）、expected_contains（根拠に入ってほしい語。どれか1つ）
+- expected_contains が空の質問は資料に答えがない。検索サーバーが「答えなし」（空の結果）を返せば正解
+- split: tune（しきい値を選ぶのに使う）か heldout（選んだ値を確かめるだけ）
+
+測るもの（チャンクの切り方ごと）:
+- evidence: 答えのある質問で、/search が返す根拠（max_chars 字）に期待する語が入った数。しきい値に関係しない
+- found: しきい値で「答えあり」と判定され、かつ根拠に期待する語が入った数
+- abstained: 答えのない質問で「答えなし」と判定した数
+しきい値（min_dense・min_sparse・strong_dense）は、索引を作り直さずに、記録した最上位の
+類似度と語の一致の強さから格子で選ぶ。tune で found と abstained の割合の和が最大の組を選び、
+同じ点なら今の既定値に近い組を選ぶ。heldout の数字は選んだ値の確認に使う。
+"""
+
+from __future__ import annotations
+
+import argparse
+import itertools
+import json
+import statistics
+import subprocess
+import sys
+import time
+from collections.abc import Iterable, Sequence
+from dataclasses import dataclass
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
+
+from neuracpu.search_server import (
+    DEFAULT_SEARCH_PROFILE,
+    SearchProfile,
+    select_evidence,
+)
+
+# 質問を書いた時の NeuraCPU の文書の版。質問を書き直した時だけ変える
+CORPUS_REV = "f47e3db"
+CORPUS_FILES = ("README.md", "SPEC.md")
+CORPUS_DIRS = ("docs",)
+DEFAULT_CHUNKS = "200:50,250:60,300:75,400:100,500:120,700:100"
+
+
+@dataclass(frozen=True)
+class Thresholds:
+    min_dense: float
+    min_sparse: float
+    strong_dense: float
+
+    def accepts(self, dense: float, sparse: float) -> bool:
+        """search_server.is_relevant と同じ判定"""
+        return dense >= self.strong_dense or (dense >= self.min_dense and sparse >= self.min_sparse)
+
+
+CURRENT = Thresholds(
+    DEFAULT_SEARCH_PROFILE.min_dense,
+    DEFAULT_SEARCH_PROFILE.min_sparse,
+    DEFAULT_SEARCH_PROFILE.strong_dense,
+)
+
+
+def frange(start: float, stop: float, step: float) -> list[float]:
+    count = round((stop - start) / step)
+    return [round(start + i * step, 4) for i in range(count + 1)]
+
+
+GRID = {
+    "min_dense": frange(0.40, 0.64, 0.02),
+    "min_sparse": frange(5.0, 16.0, 1.0),
+    "strong_dense": frange(0.55, 0.75, 0.01),
+}
+
+
+def load_gold(path: Path) -> list[dict]:
+    rows = []
+    for line in path.read_text(encoding="utf-8").splitlines():
+        if line.strip():
+            row = json.loads(line)
+            row.setdefault("split", "tune")
+            row.setdefault("expected_contains", [])
+            rows.append(row)
+    return rows
+
+
+def contains_any(text: str, terms: Iterable[str]) -> bool:
+    folded = text.casefold()
+    return any(str(term).casefold() in folded for term in terms)
+
+
+def summarize(rows: Sequence[dict], thresholds: Thresholds) -> dict:
+    """1つのしきい値の組での成績。rows は measure() の結果（dense・sparse・hit を持つ）"""
+    answerable = [r for r in rows if r["answerable"]]
+    unanswerable = [r for r in rows if not r["answerable"]]
+    found = sum(1 for r in answerable if r["hit"] and thresholds.accepts(r["dense"], r["sparse"]))
+    abstained = sum(1 for r in unanswerable if not thresholds.accepts(r["dense"], r["sparse"]))
+    score = (found / len(answerable) if answerable else 0.0) + (
+        abstained / len(unanswerable) if unanswerable else 0.0
+    )
+    return {
+        "found": f"{found}/{len(answerable)}",
+        "abstained": f"{abstained}/{len(unanswerable)}",
+        "evidence": f"{sum(r['hit'] for r in answerable)}/{len(answerable)}",
+        "score": round(score, 4),
+    }
+
+
+def distance(thresholds: Thresholds, base: Thresholds = CURRENT) -> float:
+    """今の既定値からの離れ方（語の一致は尺度が違うので 1/20 にする）"""
+    return (
+        abs(thresholds.min_dense - base.min_dense)
+        + abs(thresholds.strong_dense - base.strong_dense)
+        + abs(thresholds.min_sparse - base.min_sparse) / 20
+    )
+
+
+def best_thresholds(rows: Sequence[dict], grid: dict[str, list[float]] = GRID) -> Thresholds:
+    best, best_key = CURRENT, None
+    for min_dense, min_sparse, strong_dense in itertools.product(
+        grid["min_dense"], grid["min_sparse"], grid["strong_dense"]
+    ):
+        if strong_dense < min_dense:
+            continue
+        candidate = Thresholds(min_dense, min_sparse, strong_dense)
+        key = (summarize(rows, candidate)["score"], -distance(candidate))
+        if best_key is None or key > best_key:
+            best, best_key = candidate, key
+    return best
+
+
+def split_rows(rows: Sequence[dict], split: str) -> list[dict]:
+    return [r for r in rows if r["split"] == split]
+
+
+def report_for(rows: Sequence[dict], grid: dict[str, list[float]] = GRID) -> dict:
+    chosen = best_thresholds(split_rows(rows, "tune"), grid)
+    return {
+        "current": {
+            "thresholds": CURRENT.__dict__,
+            **{s: summarize(split_rows(rows, s), CURRENT) for s in ("tune", "heldout")},
+        },
+        "chosen": {
+            "thresholds": chosen.__dict__,
+            **{s: summarize(split_rows(rows, s), chosen) for s in ("tune", "heldout")},
+        },
+    }
+
+
+def materialize_corpus(rev: str, out_dir: Path) -> list[Path]:
+    """決まった版の NeuraCPU の文書を out_dir に書き出す（作業中の変更の影響を受けない）"""
+    target = out_dir / rev
+    names = list(CORPUS_FILES)
+    for folder in CORPUS_DIRS:
+        listed = subprocess.run(
+            ["git", "-C", str(ROOT), "ls-tree", "--name-only", f"{rev}:{folder}"],
+            capture_output=True, text=True, check=True,
+        ).stdout.split()
+        names += [f"{folder}/{name}" for name in listed if name.endswith(".md")]
+    for name in names:
+        blob = subprocess.run(
+            ["git", "-C", str(ROOT), "show", f"{rev}:{name}"], capture_output=True, check=True
+        ).stdout
+        path = target / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        if not path.exists() or path.read_bytes() != blob:
+            path.write_bytes(blob)
+    return [target / name for name in names]
+
+
+def measure(service, gold: Sequence[dict], max_chars: int, top_k: int) -> list[dict]:
+    """Service.search_local と同じ検索と根拠の選び方で、しきい値の判定の前の値を記録する"""
+    rows = []
+    for item in gold:
+        query = item["query"]
+        started = time.perf_counter()
+        results = service.rag.search(query, top_k=top_k, candidate_k=40)
+        picked = select_evidence(service.tokens, query, [r["text"] for r in results], max_chars)
+        ms = (time.perf_counter() - started) * 1000
+        evidence = "\n".join(text for _, text in picked)
+        top = results[0] if results else {}
+        rows.append(
+            {
+                "query": query,
+                "split": item["split"],
+                "answerable": bool(item["expected_contains"]),
+                "hit": bool(item["expected_contains"]) and contains_any(evidence, item["expected_contains"]),
+                "dense": round(float(top.get("dense_score", 0.0)), 4),
+                "sparse": round(float(top.get("sparse_score", 0.0)), 3),
+                "top_source": Path(str(top.get("path", ""))).name,
+                "ms": round(ms, 1),
+            }
+        )
+    return rows
+
+
+def parse_chunks(text: str) -> list[tuple]:
+    pairs = []
+    for part in text.split(","):
+        chars, _, overlap = part.partition(":")
+        pairs.append((int(chars), int(overlap or 0)))
+    return pairs
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(
+        description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
+    )
+    parser.add_argument("--gold", default=str(ROOT / "scripts" / "search_qa.jsonl"))
+    parser.add_argument("--corpus-rev", default=CORPUS_REV,
+                        help="NeuraCPU の文書の版。空にすると --source を使う")
+    parser.add_argument("--source", action="append", default=[])
+    parser.add_argument("--chunks", default=DEFAULT_CHUNKS, help="chunk_chars:chunk_overlap の並び")
+    parser.add_argument("--max-chars", type=int, default=700, help="/search の max_chars")
+    parser.add_argument("--top-k", type=int, default=3, help="/search の top_k")
+    parser.add_argument("--threads", type=int, default=4)
+    parser.add_argument("--work-dir", default=str(ROOT / "data" / "bench"))
+    parser.add_argument("--output", default=None, help="既定は <work-dir>/search_profile.json")
+    args = parser.parse_args(argv)
+
+    from neuracpu.search_server import Service
+
+    work = Path(args.work_dir)
+    if args.corpus_rev:
+        sources = materialize_corpus(args.corpus_rev, work / "corpus")
+    else:
+        sources = [Path(s) for s in args.source]
+    if not sources:
+        parser.error("資料がありません（--corpus-rev か --source）")
+    gold = load_gold(Path(args.gold))
+
+    report = {
+        "created": time.strftime("%Y-%m-%d %H:%M:%S"),
+        "corpus_rev": args.corpus_rev or None,
+        "questions": len(gold),
+        "max_chars": args.max_chars,
+        "top_k": args.top_k,
+        "configs": [],
+    }
+    for chars, overlap in parse_chunks(args.chunks):
+        profile = SearchProfile(chunk_chars=chars, chunk_overlap=overlap)
+        cache = work / "index" / f"index.{profile.cache_id}.npz"
+        cache.parent.mkdir(parents=True, exist_ok=True)
+        service = Service(sources, cache, args.threads, profile)
+        rows = measure(service, gold, args.max_chars, args.top_k)
+        entry = {
+            "chunk_chars": chars,
+            "chunk_overlap": overlap,
+            "chunks": len(service.rag.chunks),
+            "index_seconds": round(service.index_seconds, 1),
+            "median_search_ms": round(statistics.median(r["ms"] for r in rows), 1),
+            **report_for(rows),
+            "rows": rows,
+        }
+        report["configs"].append(entry)
+        brief = {k: v for k, v in entry.items() if k != "rows"}
+        print(json.dumps(brief, ensure_ascii=False), flush=True)
+
+    output = Path(args.output) if args.output else work / "search_profile.json"
+    output.parent.mkdir(parents=True, exist_ok=True)
+    output.write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8")
+    print(f"[saved] {output}")
+
+
+if __name__ == "__main__":
+    main()
