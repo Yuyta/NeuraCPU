@@ -43,9 +43,12 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Dict, List
 
-# 手元の資料に答えがありそうかの目安。操作マニュアル・250文字の索引・BGE-M3 で、答えのある質問
-# （密 0.56〜0.71、語 12〜57）と、ない質問（ほとんど該当なし、最も近いもので密 0.56・語 9.7）を
-# 分けられた値（2026-11-23 実測）。資料や索引の大きさを変えたら測り直す
+# 既定の検索プロファイル。最初は PiCar-X の操作マニュアルで決めた値（2026-11-23）。
+# 2026-12-08 に NeuraCPU 自身の文書と質問（scripts/search_qa.jsonl、bench_search_profile.py）で
+# 測り直し、変えなかった: 根拠に答えが入る数は 250 文字が最も多く（31/38。200・300・700 は 30、
+# 400 は 27、500 は 26）、しきい値は答えのある質問とない質問の類似度が重なって（どちらも 0.43〜0.69）
+# 選び直しても調整外の質問で良くならなかった。しきい値が外せるのは話題の違う質問だけ。
+# 使う側は自分の資料で測り、プロファイルで値を渡す
 MIN_DENSE = 0.5
 MIN_SPARSE = 11.0
 STRONG_DENSE = 0.62

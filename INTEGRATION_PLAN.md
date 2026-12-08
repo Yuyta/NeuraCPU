@@ -115,7 +115,16 @@ PiCar-Xが知識として使うOllamaモデル（NEURACPU_KNOWLEDGE_MODEL、既�
 - PiCar-X側の切り替え（launcher.pyとollama_model.py）はPiCar-Xのセッションが行う。
 - 手順3: bench_qa.pyの短い指示とbench_speed.pyの会話Agentの指示を、特定のアプリの人格を持たない文にした。アプリの条件で測る時は、bench_qa.pyの`--profile`（検索プロファイル）と`--system-file`（指示）、bench_speed.pyの`--agent-system-file`でアプリ側のファイルを渡す。bench_qa.pyの細かい索引は、検索サーバーの定数ではなくプロファイルの値で切る。
 
-未実施: 手順1の3段目（NeuraCPU自身の評価資料で既定値を決め直す）、手順2、手順3の残り（PiCar-X側が自分の指示とプロファイルを渡して測る手順をそろえる）、手順5。
+### 2026-12-08（手順1の3段目: NeuraCPUの既定値の決め直し）
+
+- NeuraCPU自身の評価資料を作った: `scripts/search_qa.jsonl`（NeuraCPUのREADME・SPEC・docs/の例について52問、うち答えなし14問、調整用と確認用に半分ずつ）と`scripts/bench_search_profile.py`（`/search`と同じ処理で、設定ごとに根拠の当たりと「答えなし」の判定を測る。LLMは使わない。資料はf47e3dbの版から取り出すので、文書が変わっても同じ条件で測り直せる）。
+- 結果: 既定値（250・60・0.5・11.0・0.62）は変えない。250文字は根拠に答えが入る数が最も多かった（31/38）。しきい値は答えのある質問とない質問で類似度が重なり、選び直しても確認用の質問で良くならなかった（数字はSPEC.md「7.2」）。
+- これで既定値は「PiCar-Xの資料で決めた値」のままではなく、NeuraCPU自身の評価でも確かめた値になった。PiCar-Xは自分のプロファイルで6つの値をすべて渡しているので、影響はない。
+- 分かった制約: 「答えなし」の判定は話題の違う質問しか外せない。同じ話題で資料にない質問には根拠を返す（SPEC.md「9」）。
+
+- 手順3の残り: PiCar-X側が、Agentの実際の指示と質問を書き出してbench_qa.py・bench_speed.pyへ渡す手順をそろえた（PiCar-Xの`eval_data.py --write-system`・`--write-agent-system`、NEURACPU_EVALUATION.md「7. 再現方法」）。
+
+未実施: 手順2、手順5。移行期間の互換の起動（`search_server.py --cache-file`）の削除は、PiCar-Xが後戻り経路を消した後。
 
 ## 全体の完了条件
 

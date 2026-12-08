@@ -1,0 +1,52 @@
+{"split":"tune","query":"検索サーバーは既定で何番のポートを使いますか？","relevant_sources":["SPEC.md","README.md"],"expected_contains":["18765"]}
+{"split":"heldout","query":"serve の --instance に付けられる名前は何文字までですか？","relevant_sources":["SPEC.md"],"expected_contains":["40文字"]}
+{"split":"tune","query":"serve で作った索引ファイルはどのフォルダに置かれますか？","relevant_sources":["SPEC.md"],"expected_contains":["search/<instance>"]}
+{"split":"heldout","query":"Windows で uv のプロセスだけを止めると何が問題になりますか？","relevant_sources":["SPEC.md"],"expected_contains":["ポートを掴み続ける"]}
+{"split":"tune","query":"ollama-register が作る Modelfile には何が書かれますか？","relevant_sources":["SPEC.md"],"expected_contains":["FROM"]}
+{"split":"heldout","query":"ollama-register の結果はどんな形式で出力されますか？","relevant_sources":["SPEC.md"],"expected_contains":["JSON"]}
+{"split":"tune","query":"依存パッケージが入っていない状態で serve を起動すると、何をするよう案内されますか？","relevant_sources":["SPEC.md"],"expected_contains":["uv sync"]}
+{"split":"heldout","query":"/search に送る質問の文字数の上限は？","relevant_sources":["SPEC.md"],"expected_contains":["500 字"]}
+{"split":"tune","query":"ローカル検索で指定できる top_k の範囲を教えてください","relevant_sources":["SPEC.md"],"expected_contains":["1〜8"]}
+{"split":"heldout","query":"検索に失敗した時、検索サーバーはどんな HTTP ステータスを返しますか？","relevant_sources":["SPEC.md"],"expected_contains":["HTTP 200"]}
+{"split":"tune","query":"Wikipedia にはどのくらいの間隔で問い合わせますか？","relevant_sources":["SPEC.md"],"expected_contains":["1 秒に 1 回"]}
+{"split":"heldout","query":"Wikipedia から 429 が返ってきたら、どれだけ待ちますか？","relevant_sources":["SPEC.md"],"expected_contains":["120 秒"]}
+{"split":"tune","query":"HTML の表のセルを区切って読む設定の環境変数は？","relevant_sources":["SPEC.md"],"expected_contains":["NEURACPU_TABLE_CELLS"]}
+{"split":"heldout","query":"CLI のコンテキスト長の既定値はいくつですか？","relevant_sources":["SPEC.md"],"expected_contains":["4096"]}
+{"split":"tune","query":"類似度の下限 --dense-threshold は既定でいくつ？","relevant_sources":["SPEC.md"],"expected_contains":["0.27"]}
+{"split":"heldout","query":"INT8 の reranker モデルはどれくらいの容量がありますか？","relevant_sources":["SPEC.md","README.md"],"expected_contains":["571"]}
+{"split":"tune","query":"索引の版の番号 INDEX_VERSION はいくつですか？","relevant_sources":["SPEC.md"],"expected_contains":["INDEX_VERSION = 3"]}
+{"split":"heldout","query":"BM25 のパラメータ k1 の値は？","relevant_sources":["SPEC.md"],"expected_contains":["k1 = 1.2"]}
+{"split":"tune","query":"RRF で順位を足し合わせる時の式は？","relevant_sources":["SPEC.md"],"expected_contains":["60 + 順位"]}
+{"split":"heldout","query":"1つのファイルから検索結果に何件まで入りますか？","relevant_sources":["SPEC.md"],"expected_contains":["最大 2 件"]}
+{"split":"tune","query":"Web ページを取得する時、1ページの大きさの上限は？","relevant_sources":["SPEC.md"],"expected_contains":["1 MB"]}
+{"split":"heldout","query":"/apply で既存のファイルを上書きする前に何をしますか？","relevant_sources":["SPEC.md"],"expected_contains":[".bak"]}
+{"split":"tune","query":"--project の構成ツリーはどの深さまで作りますか？","relevant_sources":["SPEC.md"],"expected_contains":["深さ 5"]}
+{"split":"heldout","query":"難しいと判定された質問では、生成の温度はいくつになりますか？","relevant_sources":["SPEC.md"],"expected_contains":["0.25"]}
+{"split":"tune","query":"Ollama に localhost という名前で接続すると何が起きましたか？","relevant_sources":["SPEC.md"],"expected_contains":["約 2 秒"]}
+{"split":"heldout","query":"Prompt Lookup 投機的デコードで生成は速くなりましたか？","relevant_sources":["SPEC.md"],"expected_contains":["逆効果"]}
+{"split":"tune","query":"CLI は会話の履歴をいくつまで保ちますか？","relevant_sources":["SPEC.md"],"expected_contains":["8 件"]}
+{"split":"heldout","query":"/model でモデルの切り替えに失敗したらどうなりますか？","relevant_sources":["SPEC.md"],"expected_contains":["元のモデルに戻す"]}
+{"split":"tune","query":"openai-compatible バックエンドで接続を許す相手は？","relevant_sources":["SPEC.md","README.md"],"expected_contains":["loopback"]}
+{"split":"heldout","query":"新しい推論バックエンドを登録するデコレーターの名前は？","relevant_sources":["SPEC.md"],"expected_contains":["register_backend"]}
+{"split":"tune","query":"How do I add a folder as a local source while the CLI is running?","relevant_sources":["README.md","SPEC.md"],"expected_contains":["/addsource"]}
+{"split":"heldout","query":"Which file keeps the registered local source paths?","relevant_sources":["README.md","SPEC.md"],"expected_contains":["sources.json"]}
+{"split":"tune","query":"量子化モデルで反復が増えた時、頻度ペナルティはどう扱うべき？","relevant_sources":["troubleshooting_playbook.md"],"expected_contains":["機械的に上げない"]}
+{"split":"heldout","query":"資料を編集した直後に RAG が古い内容を返す時はどうすればいい？","relevant_sources":["troubleshooting_playbook.md"],"expected_contains":["30秒"]}
+{"split":"tune","query":"Intel の製品仕様にある 12MB Cache は何を表していますか？","relevant_sources":["ai_system_guidelines.md"],"expected_contains":["容量"]}
+{"split":"heldout","query":"TTFT はどの時点までの時間ですか？","relevant_sources":["ai_system_guidelines.md"],"expected_contains":["最初の生成トークン"]}
+{"split":"tune","query":"リフレッシュ休暇は有給休暇と一緒に取れますか？","relevant_sources":["company_spec.md"],"expected_contains":["有給休暇とは別"]}
+{"split":"heldout","query":"--no-dense を付けると検索はどう変わりますか？","relevant_sources":["SPEC.md"],"expected_contains":["語の検索と構造リンクだけ"]}
+{"split":"tune","query":"検索サーバーを HTTPS で動かすための証明書はどこに置きますか？","relevant_sources":[],"expected_contains":[]}
+{"split":"heldout","query":"NeuraCPU を Docker コンテナで動かす手順は？","relevant_sources":[],"expected_contains":[]}
+{"split":"tune","query":"Linux で検索サーバーを systemd に常駐させる方法は？","relevant_sources":[],"expected_contains":[]}
+{"split":"heldout","query":"macOS の Metal で GPU を使って推論する設定は？","relevant_sources":[],"expected_contains":[]}
+{"split":"tune","query":"BGE-M3 の埋め込みベクトルは何次元ですか？","relevant_sources":[],"expected_contains":[]}
+{"split":"heldout","query":"llama.cpp を Vulkan 対応でビルドする手順を教えて","relevant_sources":[],"expected_contains":[]}
+{"split":"tune","query":"Qwen3-4B のライセンスの種類は？","relevant_sources":[],"expected_contains":[]}
+{"split":"heldout","query":"Brave Search API の月額料金はいくらですか？","relevant_sources":[],"expected_contains":[]}
+{"split":"tune","query":"株式会社ネウラの創業は何年ですか？","relevant_sources":[],"expected_contains":[]}
+{"split":"heldout","query":"AI開発チームの育児休暇は何日ありますか？","relevant_sources":[],"expected_contains":[]}
+{"split":"tune","query":"明日の東京の天気は？","relevant_sources":[],"expected_contains":[]}
+{"split":"heldout","query":"富士山の高さは何メートル？","relevant_sources":[],"expected_contains":[]}
+{"split":"tune","query":"検索サーバーに API キーで認証をかける方法は？","relevant_sources":[],"expected_contains":[]}
+{"split":"heldout","query":"NeuraCPU の販売価格は？","relevant_sources":[],"expected_contains":[]}
