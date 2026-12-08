@@ -3,8 +3,12 @@
 NeuraCPU の仮想環境で動かす（llama-cpp-python と文書の読み込みに NeuraCPU の依存を使う）。
 使うアプリ（例: PiCar-X の会話 Agent）が必要な時に自動で起動する。手で動かす時は:
 
-    .\\.venv\\Scripts\\python.exe search_server.py --port 18765 --source <資料のフォルダかファイル>
+    uv run --project <NeuraCPU の場所> --no-sync python -X utf8 -m neuracpu serve ^
+        --port 18765 --instance <使う側の名前> [--profile <設定.toml>] --source <資料>
 
+    （移行期間の互換: .\\.venv\\Scripts\\python.exe search_server.py --port 18765 --source <資料>）
+
+- 索引は <NeuraCPU>/data/search/<使う側の名前>/index.<設定の ID>.npz（--data-dir で場所を変えられる）
 - 127.0.0.1 だけで待ち受ける。手元の資料の中身は外へ送らない
 - Web 検索は、BRAVE_SEARCH_API_KEY があれば Brave、なければ日本語版 Wikipedia を使う。
   送るのは検索語（利用者の発言から作る）だけ
@@ -14,7 +18,8 @@ NeuraCPU の仮想環境で動かす（llama-cpp-python と文書の読み込み
 
 POST /search {"kind": "local" | "web", "query": "...", "max_chars": 700}
   -> {"ok": true, "results": [{"title", "source", "locator", "url", "text"}], "provider": "..."}
-GET /health -> {"ok": true, "chunks": 25, "web": "wikipedia"}
+GET /health -> {"ok": true, "api": "1.1", "features": ["profile", "serve"], "profile": "<id>",
+                "chunks": 25, "web": "wikipedia"}
 """
 
 from __future__ import annotations
@@ -47,6 +52,12 @@ STRONG_DENSE = 0.62
 CHUNK_CHARS = 250
 CHUNK_OVERLAP = 60
 USER_AGENT = "NeuraCPU/0.1 (local assistant)"
+# HTTP の約束の版。major は互換性のない変更の時だけ上げる（使う側は major が違えば使わない）。
+# 1.0: /health と /search。1.1: /health に api・features・profile を追加
+API_VERSION = "1.1"
+# /health で知らせる、この NeuraCPU で使える機能。
+# profile: --profile を受け付ける。serve: python -m neuracpu serve（--instance・--data-dir）で起動できる
+FEATURES = ("profile", "serve")
 WIKIPEDIA_API = "https://ja.wikipedia.org/w/api.php"
 
 
@@ -525,6 +536,21 @@ class Service:
         return items
 
 
+def health_payload(service) -> Dict:
+    """GET /health の応答。項目は足すだけにし、消したり意味を変えたりしない"""
+    return {
+        "ok": True,
+        "api": API_VERSION,
+        "features": list(FEATURES),
+        # 実際に使っている検索設定の ID（索引キャッシュの名前と同じ）。同じ値なら同じ設定
+        "profile": service.profile.cache_id,
+        "chunks": len(service.rag.chunks),
+        "sources": [p.name for p in service.sources],
+        "web": service.web.name,
+        "index_seconds": round(service.index_seconds, 1),
+    }
+
+
 def make_handler(service: Service):
     class Handler(BaseHTTPRequestHandler):
         def log_message(self, *_):
@@ -541,16 +567,7 @@ def make_handler(service: Service):
         def do_GET(self):
             if self.path != "/health":
                 return self._send(404, {"ok": False})
-            self._send(
-                200,
-                {
-                    "ok": True,
-                    "chunks": len(service.rag.chunks),
-                    "sources": [p.name for p in service.sources],
-                    "web": service.web.name,
-                    "index_seconds": round(service.index_seconds, 1),
-                },
-            )
+            self._send(200, health_payload(service))
 
         def do_POST(self):
             if self.path != "/search":
@@ -581,12 +598,37 @@ def make_handler(service: Service):
     return Handler
 
 
-def main():
+# 使う側の名前。フォルダ名に使う（Windows は大文字と小文字を区別しないので小文字だけ）
+INSTANCE_NAME = re.compile(r"^[a-z0-9][a-z0-9_-]{0,39}$")
+# 依存が入っていない時に出す文言。使う側はこの文言で「uv sync してください」と案内できる
+MISSING_DEPENDENCY = "NeuraCPU の依存が入っていません"
+REQUIRED_MODULES = ("numpy", "llama_cpp", "psutil")
+OWNER_CHECK_SEC = 2.0
+
+
+def parse_args(argv=None):
     parser = argparse.ArgumentParser(
-        description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
+        prog="python -m neuracpu serve",
+        description=__doc__,
+        formatter_class=argparse.RawDescriptionHelpFormatter,
     )
     parser.add_argument("--source", action="append", default=[])
-    parser.add_argument("--cache-file", default=None)
+    parser.add_argument(
+        "--instance",
+        default="default",
+        help="使う側の名前（例: picarx）。索引を <data-dir>/search/<名前>/ に分けて置く",
+    )
+    parser.add_argument(
+        "--data-dir",
+        type=Path,
+        default=None,
+        help="実行データの置き場所（既定は NeuraCPU の data/）",
+    )
+    parser.add_argument(
+        "--cache-file",
+        default=None,
+        help="索引の場所を直接決める（移行期間の互換。指定すると --instance と --data-dir は使わない）",
+    )
     parser.add_argument(
         "--profile",
         type=Path,
@@ -595,21 +637,99 @@ def main():
     )
     parser.add_argument("--port", type=int, default=18765)
     parser.add_argument("--threads", type=int, default=4)
-    args = parser.parse_args()
+    parser.add_argument(
+        "--owner-pid",
+        type=int,
+        default=None,
+        help="このプロセスが終わったら検索サーバーも止まる（使う側が落ちてもポートを掴み続けないため）",
+    )
+    args = parser.parse_args(argv)
+    if not INSTANCE_NAME.match(args.instance):
+        parser.error("--instance は小文字の英数字・_・- の40文字までにしてください（先頭は英数字）")
     try:
-        profile = load_search_profile(args.profile) if args.profile else DEFAULT_SEARCH_PROFILE
+        args.search_profile = (
+            load_search_profile(args.profile) if args.profile else DEFAULT_SEARCH_PROFILE
+        )
     except (OSError, tomllib.TOMLDecodeError, ValueError) as error:
         parser.error(f"検索プロファイルを読み込めません: {error}")
+    return args
 
-    cache = Path(args.cache_file) if args.cache_file else Path.cwd() / "neuracpu_index.npz"
-    if args.profile:
-        cache = profile_cache_path(cache, profile)
+
+def index_cache_path(args) -> Path:
+    """索引の保存先。--cache-file があれば従来どおり、なければ使う側ごと・設定ごとに分ける"""
+    profile = args.search_profile
+    if args.cache_file:
+        cache = Path(args.cache_file)
+        return profile_cache_path(cache, profile) if args.profile else cache
+    from .paths import DATA_DIR
+
+    root = Path(args.data_dir) if args.data_dir else DATA_DIR
+    return profile_cache_path(root / "search" / args.instance / "index.npz", profile)
+
+
+def missing_dependencies(find_spec=None) -> List[str]:
+    """検索サーバーに要る、入っていないモジュール（重い読み込みはしない）"""
+    import importlib.util
+
+    find_spec = find_spec or importlib.util.find_spec
+    return [name for name in REQUIRED_MODULES if find_spec(name) is None]
+
+
+def watch_owner(owner_pid: int, stop, interval: float = OWNER_CHECK_SEC, alive=None) -> threading.Thread:
+    """owner_pid のプロセスが終わったら stop() を呼ぶ見張り（背景のスレッド）。
+
+    uv run 経由で起動すると、使う側が uv だけを止めた時に、このプロセスが残ってポートを掴み続けた
+    （2026-12-07 に Windows で確認）。使う側が落ちた時も同じなので、使う側の終わりを見て自分で止まる。
+    """
+    if alive is None:
+        import psutil
+
+        alive = psutil.pid_exists
+
+    def run():
+        while alive(owner_pid):
+            time.sleep(interval)
+        print(f"[neuracpu] owner {owner_pid} ended; stopping", flush=True)
+        stop()
+
+    thread = threading.Thread(target=run, name="owner-watch", daemon=True)
+    thread.start()
+    return thread
+
+
+def use_utf8_output() -> None:
+    """記録（標準出力・標準エラー）を、使う側が読める UTF-8 にする"""
+    import sys
+
+    for stream in (sys.stdout, sys.stderr):
+        if hasattr(stream, "reconfigure"):
+            stream.reconfigure(encoding="utf-8", errors="replace")
+
+
+def main(argv=None):
+    import sys
+
+    use_utf8_output()
+    args = parse_args(argv)
+    missing = missing_dependencies()
+    if missing:
+        print(
+            f"[neuracpu] error: {MISSING_DEPENDENCY}（{', '.join(missing)}）。"
+            "NeuraCPU のフォルダで uv sync を実行してください",
+            file=sys.stderr,
+            flush=True,
+        )
+        raise SystemExit(3)
+    profile = args.search_profile
+    cache = index_cache_path(args)
     cache.parent.mkdir(parents=True, exist_ok=True)
     service = Service([Path(s) for s in args.source], cache, args.threads, profile)
     server = ThreadingHTTPServer(("127.0.0.1", args.port), make_handler(service))
+    if args.owner_pid:
+        watch_owner(args.owner_pid, server.shutdown)
     print(
         f"[neuracpu] ready on 127.0.0.1:{args.port} chunks={len(service.rag.chunks)} "
-        f"web={service.web.name} profile={'default' if not args.profile else profile.cache_id} "
+        f"web={service.web.name} instance={args.instance} profile={profile.cache_id} "
         f"cache={cache}",
         flush=True,
     )

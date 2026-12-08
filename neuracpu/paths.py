@@ -12,3 +12,5 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 DOCS_DIR = REPO_ROOT / "docs"
 # GGUF models downloaded on demand, plus the optional reranker cache.
 MODELS_DIR = REPO_ROOT / "models"
+# Run data written by services (search indexes per consumer, Ollama Modelfiles). Ignored by Git.
+DATA_DIR = REPO_ROOT / "data"

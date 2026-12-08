@@ -102,6 +102,21 @@ PiCar-Xが知識として使うOllamaモデル（NEURACPU_KNOWLEDGE_MODEL、既�
 - 検索設定、埋め込み、リランカー、モデルを一度に複数変えない。
 - 両側の契約テストと統合確認が通ってから旧設定を削除する。PiCar-XのHTTP APIや40Hz安全系には変更を波及させない。
 
+## 進捗
+
+### 2026-12-07
+
+- 手順1の1段目: `--profile`（TOML）で検索設定を起動時に受け取る。既定値は変えていない（PR #1）。
+- 手順0・1: /healthに`api`（"1.1"）・`features`・`profile`（実際に使っている設定のID）を足した。既存の項目は変えていない。プロファイルの読み込みのテストを足した。
+- 手順4: 起動コマンド`python -m neuracpu serve`を足した。使う側は`uv run --project <NeuraCPUの場所> --no-sync python -X utf8 -m neuracpu serve --instance <名前> ...`で起動し、.venvやsearch_server.pyの場所を知らない。索引は`data/search/<instance>/index.<設定のID>.npz`（`--data-dir`で変更可）に置き、使う側は索引の名前を持たない。従来の`search_server.py --cache-file`の起動も移行期間は使える。
+- 手順4: `--owner-pid`を足した。Windowsでuvだけを止めると検索サーバーが残ってポートを掴み続けたため、使う側が終わったら約2秒で自分で止まる。使う側はプロセスの木ごと止める（`taskkill /T`）。
+- 手順4: `python -m neuracpu ollama-register --model <キー> --name <名前>`を足した。FROMの1行だけのModelfileで登録し、結果をJSONの1行で返す。使う側はGGUFのパスを持たない。
+- 起動失敗の文言（依存なし・古いNeuraCPU・プロファイルの値・名前）をSPEC.md「4.3」に固定し、使う側が理由を案内できるようにした。
+- PiCar-X側の切り替え（launcher.pyとollama_model.py）はPiCar-Xのセッションが行う。
+- 手順3: bench_qa.pyの短い指示とbench_speed.pyの会話Agentの指示を、特定のアプリの人格を持たない文にした。アプリの条件で測る時は、bench_qa.pyの`--profile`（検索プロファイル）と`--system-file`（指示）、bench_speed.pyの`--agent-system-file`でアプリ側のファイルを渡す。bench_qa.pyの細かい索引は、検索サーバーの定数ではなくプロファイルの値で切る。
+
+未実施: 手順1の3段目（NeuraCPU自身の評価資料で既定値を決め直す）、手順2、手順3の残り（PiCar-X側が自分の指示とプロファイルを渡して測る手順をそろえる）、手順5。
+
 ## 全体の完了条件
 
 - NeuraCPUコアにPiCar-Xの行動・車体仕様・固定評価指示・PiCar-X資料で決めた既定値がない。

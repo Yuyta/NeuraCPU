@@ -173,3 +173,93 @@ def test_overlapping_chunks_are_not_repeated_in_the_evidence():
     text = "\n".join(part for _, part in picked)
     assert text.count("右上で Control Center を開きます。") == 1
     assert "8765" in text
+
+
+# ------------------------------------------------------------------ 検索プロファイルと /health
+
+
+def write_profile(tmp_path, text):
+    path = tmp_path / "profile.toml"
+    path.write_text(text, encoding="utf-8")
+    return path
+
+
+def test_example_profile_matches_the_defaults(monkeypatch):
+    from pathlib import Path
+
+    from neuracpu.search_server import DEFAULT_SEARCH_PROFILE, load_search_profile
+
+    monkeypatch.delenv("NEURACPU_TABLE_CELLS", raising=False)
+    example = Path(__file__).resolve().parents[1] / "docs" / "search_profile.example.toml"
+    profile = load_search_profile(example)
+    assert profile.cache_id == DEFAULT_SEARCH_PROFILE.cache_id
+
+
+def test_profile_fills_missing_values_with_defaults(tmp_path):
+    from neuracpu.search_server import CHUNK_OVERLAP, MIN_DENSE, load_search_profile
+
+    profile = load_search_profile(write_profile(tmp_path, "chunk_chars = 400\n"))
+    assert profile.chunk_chars == 400
+    assert profile.chunk_overlap == CHUNK_OVERLAP and profile.min_dense == MIN_DENSE
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "chunk_size = 250\n",  # 未対応の項目
+        "chunk_chars = 0\n",
+        "chunk_chars = 100\nchunk_overlap = 100\n",
+        "chunk_chars = 2.5\n",
+        "min_dense = 1.5\n",
+        'min_sparse = "x"\n',
+        "strong_dense = true\n",
+    ],
+)
+def test_bad_profiles_are_refused(tmp_path, text):
+    from neuracpu.search_server import load_search_profile
+
+    with pytest.raises(ValueError):
+        load_search_profile(write_profile(tmp_path, text))
+
+
+def test_different_settings_use_different_index_files(tmp_path):
+    from pathlib import Path
+
+    from neuracpu.search_server import SearchProfile, profile_cache_path
+
+    base = Path("data") / "index.npz"
+    a = profile_cache_path(base, SearchProfile(chunk_chars=250))
+    b = profile_cache_path(base, SearchProfile(chunk_chars=400))
+    assert a != b and a.parent == base.parent and a.suffix == ".npz"
+    assert profile_cache_path(base, SearchProfile(chunk_chars=250)) == a
+
+
+def test_relevance_uses_the_profile_thresholds():
+    from neuracpu.search_server import SearchProfile
+
+    result = {"dense_score": 0.55, "sparse_score": 12.0}
+    assert is_relevant(result)
+    assert not is_relevant(result, SearchProfile(min_dense=0.6, strong_dense=0.7))
+
+
+def test_health_reports_api_features_and_the_profile_in_use():
+    from pathlib import Path
+    from types import SimpleNamespace
+
+    from neuracpu.search_server import API_VERSION, SearchProfile, health_payload
+
+    profile = SearchProfile(chunk_chars=400)
+    service = SimpleNamespace(
+        profile=profile,
+        rag=SimpleNamespace(chunks=[1, 2, 3]),
+        sources=[Path("docs") / "manual.html"],
+        web=SimpleNamespace(name="wikipedia"),
+        index_seconds=1.234,
+    )
+    health = health_payload(service)
+    assert health["ok"] is True and health["api"] == API_VERSION
+    assert API_VERSION.split(".")[0] == "1"  # major を上げる時は使う側（PiCar-X）と合わせる
+    assert "profile" in health["features"] and health["profile"] == profile.cache_id
+    # 1.0 からある項目は残す
+    assert health["chunks"] == 3 and health["sources"] == ["manual.html"]
+    assert health["web"] == "wikipedia" and health["index_seconds"] == 1.2
