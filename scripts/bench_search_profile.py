@@ -14,11 +14,14 @@ NeuraCPU の既定の検索プロファイルを決めるための評価。資�
 - split: tune（しきい値を選ぶのに使う）か heldout（選んだ値を確かめるだけ）
 
 測るもの（チャンクの切り方ごと）:
+- recall: 答えのある質問で、/search の上位 top_k 件に relevant_sources のファイルが入った数
 - evidence: 答えのある質問で、/search が返す根拠（max_chars 字）に期待する語が入った数。しきい値に関係しない
 - found: しきい値で「答えあり」と判定され、かつ根拠に期待する語が入った数
 - abstained: 答えのない質問で「答えなし」と判定した数
 しきい値（min_dense・min_sparse・strong_dense）は、索引を作り直さずに、記録した最上位の
-類似度と語の一致の強さから格子で選ぶ。tune で found と abstained の割合の和が最大の組を選び、
+類似度と語の一致の強さから格子で選ぶ。
+索引の大きさは、埋め込み（メモリに載る float32 の行列）と保存した索引ファイルの MB で記録する。
+--chunks の各項目に :align を付けると、チャンクを文（行）の頭から始める（プロファイルの chunk_align）。tune で found と abstained の割合の和が最大の組を選び、
 同じ点なら今の既定値に近い組を選ぶ。heldout の数字は選んだ値の確認に使う。
 """
 
@@ -110,6 +113,7 @@ def summarize(rows: Sequence[dict], thresholds: Thresholds) -> dict:
         "found": f"{found}/{len(answerable)}",
         "abstained": f"{abstained}/{len(unanswerable)}",
         "evidence": f"{sum(r['hit'] for r in answerable)}/{len(answerable)}",
+        "recall": f"{sum(r.get('recall', False) for r in answerable)}/{len(answerable)}",
         "score": round(score, 4),
     }
 
@@ -187,12 +191,15 @@ def measure(service, gold: Sequence[dict], max_chars: int, top_k: int) -> list[d
         ms = (time.perf_counter() - started) * 1000
         evidence = "\n".join(text for _, text in picked)
         top = results[0] if results else {}
+        names = {Path(str(r.get("path", ""))).name for r in results}
+        relevant = set(item.get("relevant_sources", []))
         rows.append(
             {
                 "query": query,
                 "split": item["split"],
                 "answerable": bool(item["expected_contains"]),
                 "hit": bool(item["expected_contains"]) and contains_any(evidence, item["expected_contains"]),
+                "recall": bool(relevant & names),
                 "dense": round(float(top.get("dense_score", 0.0)), 4),
                 "sparse": round(float(top.get("sparse_score", 0.0)), 3),
                 "top_source": Path(str(top.get("path", ""))).name,
@@ -202,12 +209,21 @@ def measure(service, gold: Sequence[dict], max_chars: int, top_k: int) -> list[d
     return rows
 
 
+def index_megabytes(embeddings) -> float | None:
+    """埋め込みの行列がメモリに占める MB（密ベクトルが使えない時は None）"""
+    return None if embeddings is None else round(embeddings.nbytes / 2**20, 2)
+
+
 def parse_chunks(text: str) -> list[tuple]:
-    pairs = []
+    """「250:60,250:60:align,400」→ [(250, 60, False), (250, 60, True), (400, 0, False)]"""
+    configs = []
     for part in text.split(","):
-        chars, _, overlap = part.partition(":")
-        pairs.append((int(chars), int(overlap or 0)))
-    return pairs
+        fields = part.split(":")
+        if len(fields) > 3 or (len(fields) == 3 and fields[2] != "align"):
+            raise ValueError(f"チャンクの指定が読めません: {part}")
+        overlap = int(fields[1]) if len(fields) > 1 and fields[1] else 0
+        configs.append((int(fields[0]), overlap, len(fields) == 3))
+    return configs
 
 
 def main(argv=None):
@@ -222,11 +238,17 @@ def main(argv=None):
     parser.add_argument("--max-chars", type=int, default=700, help="/search の max_chars")
     parser.add_argument("--top-k", type=int, default=3, help="/search の top_k")
     parser.add_argument("--threads", type=int, default=4)
+    parser.add_argument("--embed-max-tokens", type=int, default=None,
+                        help="埋め込みに読ませるトークン数の上限（rag_engine.EMBED_MAX_TOKENS の比較用）")
     parser.add_argument("--work-dir", default=str(ROOT / "data" / "bench"))
     parser.add_argument("--output", default=None, help="既定は <work-dir>/search_profile.json")
     args = parser.parse_args(argv)
 
+    from neuracpu import rag_engine
     from neuracpu.search_server import Service
+
+    if args.embed_max_tokens:
+        rag_engine.EMBED_MAX_TOKENS = args.embed_max_tokens
 
     work = Path(args.work_dir)
     if args.corpus_rev:
@@ -243,10 +265,11 @@ def main(argv=None):
         "questions": len(gold),
         "max_chars": args.max_chars,
         "top_k": args.top_k,
+        "embed_max_tokens": rag_engine.EMBED_MAX_TOKENS,
         "configs": [],
     }
-    for chars, overlap in parse_chunks(args.chunks):
-        profile = SearchProfile(chunk_chars=chars, chunk_overlap=overlap)
+    for chars, overlap, align in parse_chunks(args.chunks):
+        profile = SearchProfile(chunk_chars=chars, chunk_overlap=overlap, chunk_align=align)
         cache = work / "index" / f"index.{profile.cache_id}.npz"
         cache.parent.mkdir(parents=True, exist_ok=True)
         service = Service(sources, cache, args.threads, profile)
@@ -254,7 +277,10 @@ def main(argv=None):
         entry = {
             "chunk_chars": chars,
             "chunk_overlap": overlap,
+            "chunk_align": align,
             "chunks": len(service.rag.chunks),
+            "embeddings_mb": index_megabytes(service.rag.embeddings),
+            "index_file_mb": round(cache.stat().st_size / 2**20, 2) if cache.exists() else None,
             "index_seconds": round(service.index_seconds, 1),
             "median_search_ms": round(statistics.median(r["ms"] for r in rows), 1),
             **report_for(rows),

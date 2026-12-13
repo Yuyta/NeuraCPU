@@ -60,7 +60,11 @@ def test_heldout_is_not_used_to_choose():
 
 
 def test_parse_chunks():
-    assert bench.parse_chunks("250:60,400") == [(250, 60), (400, 0)]
+    assert bench.parse_chunks("250:60,400,250:60:align") == [
+        (250, 60, False), (400, 0, False), (250, 60, True)
+    ]
+    with pytest.raises(ValueError):
+        bench.parse_chunks("250:60:x")
 
 
 def test_questions_match_the_pinned_corpus(tmp_path):
