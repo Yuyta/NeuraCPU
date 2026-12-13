@@ -75,6 +75,8 @@ class SearchProfile:
     strong_dense: float = STRONG_DENSE
     # None は従来どおり環境変数で決める（プロファイル省略時との互換性）。
     table_cells: bool | None = None
+    # True にすると、索引のチャンクを文（行）の頭から始める（rag_engine._chunk_text の align）
+    chunk_align: bool = False
 
     @property
     def uses_table_cells(self) -> bool:
@@ -92,6 +94,9 @@ class SearchProfile:
             "strong_dense": self.strong_dense,
             "table_cells": self.uses_table_cells,
         }
+        # 足した項目は既定値の時は ID に入れない（既存の索引と /health の profile を変えないため）
+        if self.chunk_align:
+            settings["chunk_align"] = True
         canonical = json.dumps(settings, sort_keys=True, separators=(",", ":"))
         return hashlib.sha256(canonical.encode("utf-8")).hexdigest()[:10]
 
@@ -104,6 +109,7 @@ PROFILE_KEYS = {
     "min_sparse",
     "strong_dense",
     "table_cells",
+    "chunk_align",
 }
 
 
@@ -153,6 +159,8 @@ def load_search_profile(path: Path) -> SearchProfile:
     if not isinstance(table_cells, bool):
         raise ValueError("table_cells は true または false で指定してください")
     values["table_cells"] = table_cells
+    if not isinstance(values.setdefault("chunk_align", False), bool):
+        raise ValueError("chunk_align は true または false で指定してください")
     return SearchProfile(**values)
 
 
@@ -492,6 +500,7 @@ class Service:
             self.rag.index_roots,
             chunk_size=profile.chunk_chars,
             chunk_overlap=profile.chunk_overlap,
+            chunk_align=profile.chunk_align,
         )
         self.lock = threading.Lock()
         started = time.perf_counter()

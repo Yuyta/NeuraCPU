@@ -263,3 +263,35 @@ def test_health_reports_api_features_and_the_profile_in_use():
     # 1.0 からある項目は残す
     assert health["chunks"] == 3 and health["sources"] == ["manual.html"]
     assert health["web"] == "wikipedia" and health["index_seconds"] == 1.2
+
+
+def test_chunk_align_keeps_existing_profile_ids_and_separates_its_index(tmp_path):
+    import hashlib
+    import json
+
+    from neuracpu.search_server import SearchProfile, load_search_profile
+
+    # chunk_align を足す前の ID の作り方。既定のままなら ID（索引の名前と /health の profile）は変わらない
+    plain = SearchProfile(table_cells=False)
+    old = json.dumps(
+        {"chunk_chars": 250, "chunk_overlap": 60, "min_dense": 0.5, "min_sparse": 11.0,
+         "strong_dense": 0.62, "table_cells": False},
+        sort_keys=True, separators=(",", ":"),
+    )
+    assert plain.cache_id == hashlib.sha256(old.encode("utf-8")).hexdigest()[:10]
+    aligned = load_search_profile(write_profile(tmp_path, "chunk_align = true\n"))
+    assert aligned.chunk_align and aligned.cache_id != SearchProfile(table_cells=aligned.table_cells).cache_id
+    with pytest.raises(ValueError):
+        load_search_profile(write_profile(tmp_path, 'chunk_align = "yes"\n'))
+
+
+def test_aligned_chunks_start_at_a_sentence():
+    from neuracpu.rag_engine import _chunk_text
+
+    text = "".join(f"文{i}の主語は、確かめてから起動します。" for i in range(30))
+    plain = _chunk_text(text, 120, 30)
+    aligned = _chunk_text(text, 120, 30, align=True)
+    assert any(not piece.startswith("文") for piece, _, _ in plain[1:])
+    assert all(piece.startswith("文") for piece, _, _ in aligned)
+    # 文の境目がなければ従来どおり重なりの位置から始め、必ず先へ進む
+    assert _chunk_text("あ" * 500, 120, 30, align=True) == _chunk_text("あ" * 500, 120, 30)

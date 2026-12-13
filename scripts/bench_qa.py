@@ -271,7 +271,8 @@ def main():
         rag.index_roots(sources)
         fine = LocalRAGEngine(embedding_threads=4, cache_file=out_dir / f"rag_fine_{name}.npz")
         fine.index_roots(
-            sources, chunk_size=profile.chunk_chars, chunk_overlap=profile.chunk_overlap
+            sources, chunk_size=profile.chunk_chars, chunk_overlap=profile.chunk_overlap,
+            chunk_align=profile.chunk_align,
         )
         datasets[name] = (rag, fine, questions)
 
