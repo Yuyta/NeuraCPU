@@ -82,21 +82,25 @@ uv run python main.py --backend bitnet --bitnet-root <BitNet folder> --bitnet-mo
 
 ## HTTP search server (for other apps)
 
-`search_server.py` exposes local document search and Web search on `127.0.0.1` without loading an LLM; the calling app writes the answer. Callers start it with this repository's virtual environment, so keep the file at the repository root and keep its options and HTTP shape compatible (SPEC.md §4.3).
+`python -m neuracpu serve` exposes local document search and Web search on `127.0.0.1` without loading an LLM; the calling app writes the answer. Callers only need to know where NeuraCPU is; they do not use `.venv` or `search_server.py` directly. The launch arguments, output messages and HTTP shape are a contract with callers (SPEC.md §4.3).
 
 ```powershell
-.\.venv\Scripts\python.exe search_server.py --port 18765 --cache-file index.npz --source <docs>
+uv run --project <NeuraCPU folder> --no-sync python -X utf8 -m neuracpu serve --port 18765 --instance <caller-name> --source <docs>
 ```
 
-コレクションごとにチャンク分割や関連度しきい値を調整する場合は、TOMLプロファイルを渡します。未指定なら従来の既定値とキャッシュパスを使います。
+- `--profile <file.toml>` sets chunking and relevance thresholds per collection (example: `docs/search_profile.example.toml`). Without it the defaults are used.
+- The index is stored in `<data-dir>/search/<instance>/index.<profile id>.npz` (`--data-dir` defaults to `data/`, ignored by Git), so callers never name index files.
+- `--owner-pid <pid>` stops the server about 2 seconds after the caller exits. On Windows, stop it with the whole process tree (`taskkill /PID <uv pid> /T /F`).
+
+Register a catalog model with Ollama under a logical name (no download; prints one JSON line):
 
 ```powershell
-.\.venv\Scripts\python.exe search_server.py --port 18765 --cache-file index.npz --source <docs> --profile docs/search_profile.example.toml
+uv run --project <NeuraCPU folder> --no-sync python -X utf8 -m neuracpu ollama-register --model qwen-3b --name neuracpu-qwen2.5-3b
 ```
 
-プロファイルの項目とキャッシュの扱いは [SPEC.md](SPEC.md) の「4.3 検索サーバーの HTTP API」を参照してください。
+The older launch (`.\.venv\Scripts\python.exe search_server.py --cache-file <index.npz> ...`) still works during the migration and will be removed once callers no longer use it.
 
-- `GET /health` -> `{"ok": true, "chunks": 25, "sources": [...], "web": "wikipedia", "index_seconds": 3.1}`
+- `GET /health` -> `{"ok": true, "api": "1.1", "features": ["profile", "serve"], "profile": "<id>", "chunks": 25, "sources": [...], "web": "wikipedia", "index_seconds": 3.1}`
 - `POST /search {"kind": "local" | "web", "query": "...", "max_chars": 700, "top_k": 3}` -> `{"ok": true, "provider": "local", "results": [{"title", "source", "locator", "url", "text"}], "ms": 12.3}`
 
 ## Repository layout

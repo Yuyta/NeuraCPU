@@ -376,6 +376,7 @@ class SummaryTask(Task):
 | `scripts/benchmark_models.py` | モデル × スレッド数の読み込み時間・TTFT・tokens/s・RSS・CPU 使用率（`--bitnet-root` で BitNet も） | `uv run python scripts/benchmark_models.py --models qwen-3b,qwen3-4b --threads 1,2,4,6,8,12` |
 | `scripts/bench_speed.py` | 同じ質問での生成速度を llama-cpp-python と Ollama で比較（会話 Agent の指示は中立の文。2026-12-07 より前の結果は PiCar-X に近い指示で測った。アプリの指示は `--agent-system-file`） | `.\.venv\Scripts\python.exe scripts\bench_speed.py` |
 | `scripts/bench_qa.py` | 検索付き回答の正確さと待ち時間（`--qa-file` で他のアプリの資料も） | `.\.venv\Scripts\python.exe scripts\bench_qa.py` |
+| `scripts/bench_answer_checks.py` | 答えの検査（中身のない答え・根拠にない数・根拠の一文への差し替え）が答えの正しさを上げるか。答えは Ollama で作って保存し、`--analyze-only` で数え直せる | `uv run python scripts/bench_answer_checks.py` |
 | `scripts/bench_search_profile.py` | 検索サーバーの設定ごとの当たり（`/search` と同じ処理で、根拠に答えが入るか・「答えなし」の判定）。LLM は使わない。資料は決まった版の NeuraCPU 自身の文書、質問は `scripts/search_qa.jsonl`（52問、うち答えなし14問、調整用と確認用に半分ずつ） | `uv run python scripts/bench_search_profile.py` |
 
 評価用の JSONL は 1 行 1 問で、`query`、`relevant_sources`（検索で出てほしいファイル名）、`expected_contains`（回答に含まれてほしい語）を持ちます。
@@ -446,6 +447,24 @@ class SummaryTask(Task):
 - 既定値は変えない。250 文字は根拠に答えが入る数が最も多い。
 - しきい値（`min_dense`・`min_sparse`・`strong_dense`）は、同じ話題の資料では答えのある質問とない質問の類似度が重なる（どちらも 0.43〜0.69）。調整用の質問で選び直すと、確認用の質問で「答えなし」は 2/7 → 5/7 に増えたが、見つけた数が 12/19 → 7/19 に減った。しきい値で外せるのは、天気など話題の違う質問だけ。
 
+**答えの検査**（`bench_answer_checks.py`、2026-12-09。上と同じ資料で、`search_qa.jsonl` の52問と `docs/` の例の11問、うち答えなし16問）
+
+PiCar-X の Agent が読み上げる前に使う3つの検査（中身のない答え、根拠にない数、根拠の中で質問に一番合う一文への差し替え）を、NeuraCPU の答えにかけた。答えは温度0で、検索サーバーの根拠＋短い指示（search）と、CLI の根拠＋指示（cli）で作った。
+
+| 答えの作り方 | 正解（検査なし → あり） | 中身のない答え | 根拠にない数が反応（誤りの答え／正しい答え） |
+|---|---|---|---|
+| search・Qwen2.5-3B | 41/63 → 41/63 | 0 | 1（1／0） |
+| search・qwen3.5:4b-text | 40/63 → 40/63 | 0 | 0 |
+| cli・Qwen2.5-3B | 26/63 → 25/63 | 0 | 4（0／4） |
+| cli・qwen3.5:4b-text | 42/63 → 41/63 | 0 | 4（1／3） |
+
+- 3つとも NeuraCPU の部品にしない（基準は「反応した答えが誤りの方が多く、差し替えで正解が減らず、反応が3件以上」。どれも満たさない）。PiCar-X の発話の方針として PiCar-X に残す。
+- 中身のない答えは 252 件で一度も出なかった。
+- 根拠にない数は、CLI の長い答えで正しい答えに反応した。モデルが書き写した出典のパスや行番号（`SPEC.md:99-104`）、「例: 8080 や 3000 など」という否定の例、「3,776」の桁区切りを数と読むため。
+- 誤った数の多くは根拠の中の別の数だった（既定のポートを BitNet の `18080` と答える、質問の上限 500 字を根拠字数の `700` と答えるなど）。根拠にあるかを見るだけの検査では外せない。
+- 根拠の一文だけで答える（LLM なし）と、根拠がある質問で 19/39（search）・19/47（cli）。LLM の答えの方が正しい。
+- 正解の判定は期待する語の一致なので、「1 から 8」（期待は「1〜8」）のような言い換えは誤りに数える。検査の比較には同じ判定を使っているので、結論は変わらない。
+
 ### 7.3 再現方法
 
 ```powershell
@@ -455,6 +474,9 @@ ollama create neuracpu-qwen2.5-3b -f <Modelfile>
 # 他のアプリの資料も測る時（PiCar-X は python フォルダで uv run python -m src.neuracpu.eval_data --write-qa <出力.json>）
 # アプリの検索プロファイルと短い指示は、アプリ側のファイルを渡す（NeuraCPU にアプリ固有の値を持たない）
 .\.venv\Scripts\python.exe scripts\bench_qa.py --output bench_qa.json --qa-file <質問.json> --source <資料> [--profile <検索設定.toml>] [--system-file <指示.txt>]
+# 答えの検査（Ollama に neuracpu-qwen2.5-3b と qwen3.5:4b-text が要る。この PC で約2時間半。結果は data/bench/）
+uv run python scripts/bench_answer_checks.py
+uv run python scripts/bench_answer_checks.py --analyze-only  # 保存した答えを数え直す
 ```
 
 ## 8. 設計の判断
