@@ -1,6 +1,6 @@
 # NeuraCPU × PiCar-X 境界整理計画
 
-更新日: 2026-12-09
+更新日: 2026-12-13
 
 ## 目的
 
@@ -139,6 +139,13 @@ PiCar-Xが知識として使うOllamaモデル（NEURACPU_KNOWLEDGE_MODEL、既�
 - 設定を変えた直後の索引作りがPiCar-Xの起動待ち（120秒）を超えることがある件は、PiCar-X側で待ち時間を延ばす。NeuraCPUの`/health`に「準備中」を足すには、索引作りの前にポートを開け、`/health`の版と使う側の読み方を両方変える必要があるため、今は行わない。手順5で索引作りが速くならなければ、改めて検討する。
 
 未実施: 手順5。移行期間の互換の起動（`search_server.py --cache-file`）の削除は、PiCar-Xが後戻り経路を消した後。
+
+### 2026-12-13（手順4の残り: モデル資産の版とライセンス）
+
+- 目標の責務（NeuraCPUがGGUFの版・ライセンス・取得・配布手順を持つ）のうち、版とライセンスが一覧になかった。組み込みの4モデルに、取得する版（Hugging Faceのコミット）、SHA-256と大きさ、取得元と元のモデルのライセンスを書いた（`neuracpu/model_manager.py`）。
+- 取得は版で固定し、取得の直後に大きさとSHA-256を確かめる。`scripts/download_models.py <キー> --verify`で手元のファイルも確かめられる。手元のqwen-3bとbge-m3は一致した。rerankerの取得も版で固定した。
+- 既定の会話モデル`qwen-3b`（Qwen2.5-3B-Instruct）は**Qwen Research License**（研究・評価の目的に限る）だった。PiCar-XがOllamaへ登録して使うのもこのGGUF。商用で使う時は許諾が要る（SPEC.md「4.5」）。
+- 配布: NeuraCPUはGGUFを配らない。使う人が取得元から取る。手元のファイルは変えていないので、PiCar-Xの動作と索引は変わらない。
 
 ## 全体の完了条件
 

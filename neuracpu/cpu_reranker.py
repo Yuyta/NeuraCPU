@@ -10,6 +10,9 @@ from huggingface_hub import hf_hub_download
 
 class CPUCrossEncoder:
     REPO_ID = "onnx-community/bge-reranker-v2-m3-ONNX"
+    # 取得する版を固定する（2026-12-13 の版）。取得元のリポジトリにライセンスの表記はなく、
+    # 元のモデル BAAI/bge-reranker-v2-m3 は Apache-2.0
+    REVISION = "6f5ff65298512715a1e669753bc754d2bc8f367b"
     MODELS = {
         "BAAI/bge-reranker-v2-m3-int8": "onnx/model_int8.onnx",
         "BAAI/bge-reranker-v2-m3-q4f16": "onnx/model_q4f16.onnx",
@@ -27,8 +30,10 @@ class CPUCrossEncoder:
             raise RuntimeError("rerankerには `uv sync --extra rerank` が必要です") from exc
         self.cache_dir = Path(cache_dir)
         self.cache_dir.mkdir(parents=True, exist_ok=True)
-        model_path = Path(hf_hub_download(self.REPO_ID, self.MODELS[model_key], local_dir=self.cache_dir))
-        tokenizer_path = Path(hf_hub_download(self.REPO_ID, self.TOKENIZER_FILE, local_dir=self.cache_dir))
+        model_path = Path(hf_hub_download(self.REPO_ID, self.MODELS[model_key], revision=self.REVISION,
+                                          local_dir=self.cache_dir))
+        tokenizer_path = Path(hf_hub_download(self.REPO_ID, self.TOKENIZER_FILE, revision=self.REVISION,
+                                              local_dir=self.cache_dir))
         self.tokenizer = Tokenizer.from_file(str(tokenizer_path))
         self.tokenizer.enable_truncation(max_length=max_length)
         options = ort.SessionOptions()

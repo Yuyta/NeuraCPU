@@ -16,7 +16,7 @@ uv sync
 uv run python main.py
 ```
 
-The first run downloads the default model (`qwen-3b`, Qwen2.5-3B-Instruct Q4_K_M) and the BGE-M3 embedding model into `models/`. `python cli.py` is equivalent to `python main.py`.
+The first run downloads the default model (`qwen-3b`, Qwen2.5-3B-Instruct Q4_K_M) and the BGE-M3 embedding model into `models/`. Downloads are pinned to a Hugging Face revision and checked against a SHA-256 (`uv run python scripts/download_models.py <key> --verify` checks local files). **The default `qwen-3b` is under the Qwen Research License (research and evaluation only; commercial use needs a license from Alibaba Cloud).** NeuraCPU does not redistribute GGUF files; see SPEC.md §4.5 for each model's version and license. `python cli.py` is equivalent to `python main.py`.
 
 Useful options (see SPEC.md §4.1 for all of them):
 

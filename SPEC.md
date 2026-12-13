@@ -278,12 +278,21 @@ uv run --project <NeuraCPU の場所> --no-sync python -X utf8 -m neuracpu ollam
 
 `neuracpu/model_manager.py` の一覧。無ければ初回に Hugging Face から `models/` へ取得します（`scripts/download_models.py <キー>` で先に取得もできます）。
 
-| キー | ファイル | 用途 |
-|---|---|---|
-| `qwen-3b`（既定） | Qwen2.5-3B-Instruct Q4_K_M | 速さを優先した生成 |
-| `qwen3-4b` | Qwen3-4B Q4_K_M（約 2.5 GB） | 品質の比較用 |
-| `r1-7b` | DeepSeek-R1-Distill-Qwen-7B Q3_K_M | 推論の比較用（RAM と速度は要計測） |
-| `bge-m3` | bge-m3 Q4_K_M | 埋め込み（Dense 検索） |
+| キー | ファイル | 用途 | 取得元（版） | ライセンス（取得元／元のモデル） |
+|---|---|---|---|---|
+| `qwen-3b`（既定） | Qwen2.5-3B-Instruct Q4_K_M（約 2.0 GB） | 速さを優先した生成 | `Qwen/Qwen2.5-3B-Instruct-GGUF`（`7dabda4`） | **Qwen Research License**／同じ |
+| `qwen3-4b` | Qwen3-4B Q4_K_M（約 2.5 GB） | 品質の比較用 | `Qwen/Qwen3-4B-GGUF`（`bc64014`） | Apache-2.0／Apache-2.0 |
+| `r1-7b` | DeepSeek-R1-Distill-Qwen-7B Q3_K_M（約 3.8 GB） | 推論の比較用（RAM と速度は要計測） | `unsloth/DeepSeek-R1-Distill-Qwen-7B-GGUF`（`097680e`） | Apache-2.0／MIT |
+| `bge-m3` | bge-m3 Q4_K_M（約 0.4 GB） | 埋め込み（Dense 検索） | `gpustack/bge-m3-GGUF`（`2d48f17`） | MIT／MIT |
+
+**版とライセンス（2026-12-13 に Hugging Face の表記で確認）**
+
+- 一覧の各項目に、取得する版（`revision`、コミットの全桁）、ファイルの `sha256` と `size`、`license`・`license_url`、元のモデル（`base_model`・`base_license`）を書いている。取得元が後で更新されても同じファイルを取り、取得の直後に大きさと SHA-256 を確かめる。合わなければファイルを消して止まる。
+- 手元のファイルを確かめる: `uv run python scripts/download_models.py <キー> --verify`（取得はしない。合わなければ終了コード 1）。
+- **既定の `qwen-3b` は Qwen Research License で、研究・評価の目的に限られる。** 商用で使う時は Alibaba Cloud に許諾を求める。配る時は所定の表示（Notice）を付ける必要がある。商用で使うなら、Apache-2.0 の `qwen3-4b` などを [7](#7-評価と計測) の評価で比べてから既定にする。
+- 取得と配布: NeuraCPU は GGUF を配らない（`models/` は Git 管理外）。使う人がそれぞれ取得元から取り、各ライセンスに従う。`ollama-register` は同じ PC の Ollama に登録するだけで、ファイルを外へ出さない。
+- 版を上げる時は、新しい版の `revision`・`sha256`・`size` を書き換え、[7](#7-評価と計測) の評価で前の版と比べる。埋め込みモデルのファイルが変わると、索引は作り直しになる（埋め込みの同一性にファイルの大きさと更新時刻が入る）。
+- `catalog.json` の項目では、これらは任意。書いた項目だけ確かめる。
 
 この PC だけで別のモデルを試す時は、コードを変えずに `models/catalog.json`（Git 管理外）へ同じ形の項目を書きます。キーは `repo_id`＋`filename`（取得する GGUF）か `path`（手元の GGUF）、任意で `backend`、`load_options`（llama.cpp の読み込み設定の上書き。`n_gpu_layers` は常に 0）、`generation`（温度などの生成設定の上書き）、`server_url`・`server_model`（`openai-compatible` 用）です。
 
@@ -300,7 +309,7 @@ uv run --project <NeuraCPU の場所> --no-sync python -X utf8 -m neuracpu ollam
 
 全員に配るモデルは `BUILTIN_MODELS` に足します。新しいモデルを既定にする前に、[7](#7-評価と計測) の評価で今のモデルと比べてください。
 
-reranker は `onnx-community/bge-reranker-v2-m3-ONNX` の INT8（約 571 MB）または q4f16 を `models/reranker/` に取得します。BitNet.cpp は別にビルドし、I2_S のモデルを用意します（[Microsoft BitNet](https://github.com/microsoft/BitNet)）。
+reranker は `onnx-community/bge-reranker-v2-m3-ONNX` の INT8（約 571 MB）または q4f16 を、版 `6f5ff65` に固定して `models/reranker/` に取得します。取得元のリポジトリにライセンスの表記はなく、元のモデル `BAAI/bge-reranker-v2-m3` は Apache-2.0 です。BitNet.cpp は別にビルドし、I2_S のモデルを用意します（[Microsoft BitNet](https://github.com/microsoft/BitNet)）。
 
 ### 4.6 拡張の入口
 
