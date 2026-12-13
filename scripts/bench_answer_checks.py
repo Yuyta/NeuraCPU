@@ -17,10 +17,11 @@ python/src/agents/neuracpu_agent.py）。NeuraCPU の共通部品にする価値
 同じく NeuraCPU の文書の決まった版（f47e3db）。正解の判定は bench_qa.py の score（期待する語を含むか。
 答えのない質問は「見つかりません」などと答えれば正解）。
 
-答えの作り方（variant）。温度0で、同じ条件なら同じ答えになる:
-- search_<model>: 検索サーバー（POST /search、既定のプロファイル、max_chars 700、top_k 3）の根拠と、
+答えの作り方（variant = <作り方>_<モデル>）。温度0で、同じ条件なら同じ答えになる:
+- search: 検索サーバー（POST /search、既定のプロファイル、max_chars 700、top_k 3）の根拠と、
   bench_qa.py の短い指示。/search が「答えなし」を返した質問は LLM を呼ばない
-- cli_<model>: NeuraCPU の CLI と同じ根拠（既定の索引、コンテキストの38%）と指示（SYSTEM_BASE）
+- cli: NeuraCPU の CLI と同じ根拠（既定の索引、コンテキストの38%）と指示（SYSTEM_BASE）
+- search-all・search-cliprompt・cli-shortprompt: しきい値・指示・根拠を1つだけ替えた形（STYLES）
 
 数える前に、答えの引用番号（[1]・[local:12]・[W1]）を外す。PiCar-X の引用の形は [1] だけなので、
 CLI の [local:12] の 12 を「根拠にない数」と数えないため。
@@ -196,10 +197,42 @@ def evidence_block(items: List[Dict]) -> str:
     )
 
 
-def generate(args, questions: List[Dict]) -> List[Dict]:
+# 答えの作り方。指示（短い指示か CLI の指示か）と根拠（検索サーバーの形か CLI の形か）を
+# 別々に変えて、どちらが効くかを切り分ける
+STYLES = {
+    "search": "検索サーバーの根拠（しきい値あり）＋短い指示",
+    "search-all": "検索サーバーの根拠（しきい値なし）＋短い指示",
+    "search-cliprompt": "検索サーバーの根拠（しきい値あり）＋ CLI の指示",
+    "cli": "CLI の根拠＋ CLI の指示",
+    "cli-shortprompt": "CLI の根拠＋短い指示",
+}
+
+
+def build_messages(style: str, query: str, items: List[Dict], cli_rag, cli_results) -> Optional[List[Dict]]:
     from neuracpu.prompts import NO_EVIDENCE, SYSTEM_BASE, grounded_user_content
+
+    if style.startswith("cli"):
+        evidence = cli_rag.format_context_for_prompt(
+            query, top_k=5, max_chars=int(4096 * 0.38), results=cli_results
+        ) or NO_EVIDENCE
+    elif not items:
+        return None
+    else:
+        evidence = evidence_block(items)
+    if style in ("search", "search-all", "cli-shortprompt"):
+        return [
+            {"role": "system", "content": COMPACT_SYSTEM},
+            {"role": "user", "content": f"<資料>\n{evidence}\n</資料>\n\n質問: {query}"},
+        ]
+    return [
+        {"role": "system", "content": SYSTEM_BASE},
+        {"role": "user", "content": grounded_user_content(evidence, query)},
+    ]
+
+
+def generate(args, questions: List[Dict]) -> List[Dict]:
     from neuracpu.rag_engine import LocalRAGEngine
-    from neuracpu.search_server import DEFAULT_SEARCH_PROFILE, Service, line_range
+    from neuracpu.search_server import DEFAULT_SEARCH_PROFILE, Service, line_range, select_evidence
 
     work = Path(args.work_dir)
     sources = materialize_corpus(CORPUS_REV, work / "corpus")
@@ -214,12 +247,18 @@ def generate(args, questions: List[Dict]) -> List[Dict]:
     for item in questions:
         query = item["query"]
         found = service.search_local(query, max_chars=700, top_k=3)
+        # しきい値で「答えなし」にしない場合の、同じ根拠の選び方
+        ranked = service.rag.search(query, top_k=3, candidate_k=40)
+        unfiltered = [
+            {"title": Path(ranked[rank]["path"]).name, "locator": line_range(ranked[rank]), "text": text}
+            for rank, text in select_evidence(service.tokens, query, [r["text"] for r in ranked], 700)
+        ]
         cli_results = cli_rag.search(query, top_k=5, candidate_k=40)
         cli_items = [
             {"title": Path(r["path"]).name, "locator": line_range(r), "text": r["text"]}
             for r in cli_results
         ]
-        prepared.append((item, found, cli_results, cli_items))
+        prepared.append((item, found, unfiltered, cli_results, cli_items))
 
     rows = []
     for model in args.models.split(","):
@@ -228,29 +267,14 @@ def generate(args, questions: List[Dict]) -> List[Dict]:
         try:
             for style in args.styles.split(","):
                 variant = f"{style}_{model}"
-                for item, found, cli_results, cli_items in prepared:
+                for item, found, unfiltered, cli_results, cli_items in prepared:
                     query = item["query"]
-                    if style == "search":
-                        items = found
-                        if not items:
-                            answer, seconds = None, 0.0
-                        else:
-                            messages = [
-                                {"role": "system", "content": COMPACT_SYSTEM},
-                                {"role": "user",
-                                 "content": f"<資料>\n{evidence_block(items)}\n</資料>\n\n質問: {query}"},
-                            ]
-                            answer, _, seconds = engine.chat(messages)
+                    items = cli_items if style.startswith("cli") else (
+                        unfiltered if style == "search-all" else found)
+                    messages = build_messages(style, query, items, cli_rag, cli_results)
+                    if messages is None:  # /search が「答えなし」を返した
+                        answer, seconds = None, 0.0
                     else:
-                        items = cli_items
-                        context = cli_rag.format_context_for_prompt(
-                            query, top_k=5, max_chars=int(4096 * 0.38), results=cli_results
-                        )
-                        messages = [
-                            {"role": "system", "content": SYSTEM_BASE},
-                            {"role": "user",
-                             "content": grounded_user_content(context or NO_EVIDENCE, query)},
-                        ]
                         answer, _, seconds = engine.chat(messages)
                     rows.append(
                         {
@@ -278,20 +302,26 @@ def main(argv=None):
     parser.add_argument("--gold", default=str(SCRIPTS_DIR / "search_qa.jsonl"))
     parser.add_argument("--models", default="neuracpu-qwen2.5-3b,qwen3.5:4b-text",
                         help="Ollama のモデル名の並び")
-    parser.add_argument("--styles", default="search,cli")
+    parser.add_argument("--styles", default="search,cli",
+                        help="答えの作り方の並び: " + ", ".join(f"{k}（{v}）" for k, v in STYLES.items()))
     parser.add_argument("--threads", type=int, default=4)
     parser.add_argument("--work-dir", default=str(ROOT / "data" / "bench"))
     parser.add_argument("--answers", default=None, help="答えの保存先。既定は <work-dir>/answer_checks_answers.json")
     parser.add_argument("--output", default=None, help="既定は <work-dir>/answer_checks.json")
     parser.add_argument("--analyze-only", action="store_true", help="保存した答えを数え直すだけ")
+    parser.add_argument("--limit", type=int, default=0, help="先頭の質問だけで試す（動作の確認用）")
     args = parser.parse_args(argv)
+    unknown = set(args.styles.split(",")) - set(STYLES)
+    if unknown:
+        parser.error(f"不明な答えの作り方: {', '.join(sorted(unknown))}（{', '.join(STYLES)}）")
 
     work = Path(args.work_dir)
     answers_path = Path(args.answers) if args.answers else work / "answer_checks_answers.json"
     if args.analyze_only:
         rows = json.loads(answers_path.read_text(encoding="utf-8"))["rows"]
     else:
-        rows = generate(args, load_questions(Path(args.gold)))
+        questions = load_questions(Path(args.gold))
+        rows = generate(args, questions[: args.limit] if args.limit else questions)
         answers_path.parent.mkdir(parents=True, exist_ok=True)
         answers_path.write_text(
             json.dumps({"created": time.strftime("%Y-%m-%d %H:%M:%S"), "corpus_rev": CORPUS_REV,
