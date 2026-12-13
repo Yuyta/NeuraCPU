@@ -23,6 +23,10 @@ from .paths import DOCS_DIR, MODELS_DIR
 DOCS_DIR.mkdir(exist_ok=True)
 CACHE_FILE = DOCS_DIR / "knowledge_cache.npz"
 INDEX_VERSION = 3
+# 埋め込みに読ませるトークン数の上限。llama-cpp-python は n_batch を超えた分を黙って切り捨てる。
+# 128 だった時は、250 文字のチャンクの 38%、700 文字のチャンクのほぼすべてが後半を読まずにベクトルになっていた
+# （2026-12-13）。値は埋め込みの同一性に入れ、変えたら索引のベクトルを作り直す
+EMBED_MAX_TOKENS = 1024
 
 
 def _tokens(text: str) -> List[str]:
@@ -52,8 +56,19 @@ def _rrf(rankings: Sequence[Sequence[int]], k: int = 60,
     return scores
 
 
-def _chunk_text(text: str, size: int, overlap: int) -> List[Tuple[str, int, int]]:
-    """Paragraph aware chunking with bounded overlap and source line offsets."""
+def _sentence_start(text: str, position: int, floor: int, reach: int) -> int:
+    """position を含む文（または行）の頭。floor より後ろで、reach 文字まで戻って探す。見つからなければ position"""
+    lowest = max(floor, position - reach)
+    boundary = max(text.rfind("\n", lowest, position), text.rfind("。", lowest, position))
+    return boundary + 1 if boundary >= 0 else position
+
+
+def _chunk_text(text: str, size: int, overlap: int, align: bool = False) -> List[Tuple[str, int, int]]:
+    """Paragraph aware chunking with bounded overlap and source line offsets.
+
+    align=True の時は、次のチャンクを文（行）の頭から始める。重なりの位置で文の途中から始めると、
+    主語のない文の後半だけが根拠に残ることがあった。戻るのは max(overlap, size // 4) 文字まで
+    """
     if not text.strip():
         return []
     size = max(120, int(size))
@@ -74,7 +89,10 @@ def _chunk_text(text: str, size: int, overlap: int) -> List[Tuple[str, int, int]
             result.append((piece, line_start, line_end))
         if end >= length:
             break
-        start = max(start + 1, end - overlap)
+        next_start = end - overlap
+        if align:
+            next_start = _sentence_start(text, next_start, start + 1, max(overlap, size // 4))
+        start = max(start + 1, next_start)
     return result
 
 
@@ -118,7 +136,8 @@ class LocalRAGEngine:
         try:
             path = get_model_path(self.embedding_model_key, auto_download=False)
             stat = path.stat()
-            return f"{self.embedding_model_key}:{path.resolve()}:{stat.st_size}:{stat.st_mtime_ns}"
+            return (f"{self.embedding_model_key}:{path.resolve()}:{stat.st_size}:{stat.st_mtime_ns}"
+                    f":tokens={EMBED_MAX_TOKENS}")
         except Exception:
             return f"{self.embedding_model_key}:unavailable"
 
@@ -132,7 +151,8 @@ class LocalRAGEngine:
             print(f"[RAG] 埋め込みモデル初期化中: {Path(model_path).name} (threads={self.embedding_threads})")
             self.embedding_model = Llama(model_path=model_path, embedding=True,
                                          n_threads=self.embedding_threads, n_ctx=4096,
-                                         n_batch=128, verbose=False)
+                                         n_batch=EMBED_MAX_TOKENS, n_ubatch=EMBED_MAX_TOKENS,
+                                         verbose=False)
         return self.embedding_model
 
     def _init_reranker(self):
@@ -157,7 +177,8 @@ class LocalRAGEngine:
         return vec / norm if norm > 0 else vec
 
     def index_roots(self, roots: Sequence[str | Path], chunk_size: int = 700,
-                    chunk_overlap: int = 100, force_rebuild: bool = False) -> int:
+                    chunk_overlap: int = 100, force_rebuild: bool = False,
+                    chunk_align: bool = False) -> int:
         roots = [Path(root).expanduser().resolve() for root in roots]
         files = discover_files(roots)
         raw_chunks: List[Dict[str, Any]] = []
@@ -180,7 +201,7 @@ class LocalRAGEngine:
                     pieces = structure_code(path, text, max(chunk_size, 500), chunk_overlap)
                 else:
                     pieces = [{"text": piece, "line_start": line_start, "line_end": line_end, "symbol": "", "references": []}
-                              for piece, line_start, line_end in _chunk_text(text, chunk_size, chunk_overlap)]
+                              for piece, line_start, line_end in _chunk_text(text, chunk_size, chunk_overlap, chunk_align)]
                 occurrences: Dict[str, int] = {}
                 for chunk_no, piece_info in enumerate(pieces):
                     piece = piece_info["text"]
