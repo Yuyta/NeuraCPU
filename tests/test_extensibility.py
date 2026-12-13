@@ -55,6 +55,61 @@ def test_missing_local_path_is_not_downloaded(tmp_path, catalog):
         model_manager.get_model_path("gone")
 
 
+def test_builtin_models_record_version_checksum_and_license():
+    for key, spec in model_manager.BUILTIN_MODELS.items():
+        assert len(spec["revision"]) == 40, key  # Hugging Face のコミット
+        assert len(spec["sha256"]) == 64 and spec["size"] > 0, key
+        assert spec["license"] and spec["license_url"].startswith("https://huggingface.co/"), key
+        assert spec["base_model"] and spec["base_license"], key
+    # 既定のモデルは研究・評価向けのライセンス（商用は許諾が要る）
+    assert model_manager.BUILTIN_MODELS["qwen-3b"]["license"] == "qwen-research"
+
+
+def _fake_download(content):
+    calls = []
+
+    def download(repo_id, filename, revision, local_dir):
+        calls.append({"repo_id": repo_id, "filename": filename, "revision": revision})
+        (local_dir / filename).write_bytes(content)
+
+    return download, calls
+
+
+def test_download_pins_the_revision_and_checks_the_file(tmp_path, catalog, monkeypatch):
+    import hashlib
+
+    content = b"gguf"
+    download, calls = _fake_download(content)
+    monkeypatch.setattr(model_manager, "MODELS_DIR", tmp_path)
+    monkeypatch.setattr(model_manager, "hf_hub_download", download)
+    model_manager.register_model(
+        "pinned", repo_id="org/repo", filename="m.gguf", revision="a" * 40,
+        sha256=hashlib.sha256(content).hexdigest(), size=len(content),
+    )
+    assert model_manager.get_model_path("pinned") == tmp_path / "m.gguf"
+    assert calls == [{"repo_id": "org/repo", "filename": "m.gguf", "revision": "a" * 40}]
+    # 手元にあれば取得しない
+    model_manager.get_model_path("pinned")
+    assert len(calls) == 1
+
+
+def test_download_that_does_not_match_is_removed(tmp_path, catalog, monkeypatch):
+    download, _ = _fake_download(b"other")
+    monkeypatch.setattr(model_manager, "MODELS_DIR", tmp_path)
+    monkeypatch.setattr(model_manager, "hf_hub_download", download)
+    model_manager.register_model("bad", repo_id="org/repo", filename="m.gguf", sha256="0" * 64)
+    with pytest.raises(RuntimeError, match="SHA-256"):
+        model_manager.get_model_path("bad")
+    assert not (tmp_path / "m.gguf").exists()
+
+
+def test_user_models_without_checksums_are_not_checked(tmp_path):
+    path = tmp_path / "m.gguf"
+    path.write_bytes(b"x")
+    assert model_manager.check_model_file({}, path) is None
+    assert "大きさ" in model_manager.check_model_file({"size": 2}, path)
+
+
 # --- バックエンド -------------------------------------------------------------
 
 def test_builtin_backends_are_registered():

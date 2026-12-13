@@ -16,7 +16,15 @@ NeuraCPU モデルマネージャー (Model Manager)
 - `load_options`: バックエンドへ渡す読み込み設定の上書き（llama.cpp なら `n_batch`, `chat_format` など）。
 - `generation`: 生成時の設定の上書き（例: `{"temperature": 0.7, "top_p": 0.8}`）。
 - `server_url`, `server_model`: `openai-compatible` バックエンドで使うローカルサーバーとモデル名。
+
+版とライセンス（組み込みのモデルは必ず書く。catalog.json では任意）:
+- `revision`: 取得する Hugging Face のコミット。書けば取得元が後で更新されても同じファイルを取る。
+- `sha256`, `size`: ファイルの SHA-256 と大きさ。取得の直後に確かめる（`scripts/download_models.py --verify` でも）。
+- `license`, `license_url`: 取得元のリポジトリのライセンス（Hugging Face の表記）と本文の場所。
+- `base_model`, `base_license`: 量子化の元のモデルとそのライセンス（取得元と違う時に確かめるため）。
+NeuraCPU は GGUF を配らない（`models/` は Git 管理外）。使う人が取得元から取り、各ライセンスに従う。
 """
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -40,28 +48,57 @@ BUILTIN_MODELS: Dict[str, Dict[str, Any]] = {
         "filename": "qwen2.5-3b-instruct-q4_k_m.gguf",
         "description": "既定の軽量候補: Qwen2.5 3B Q4_K_M (CPU速度を優先)",
         "context_size": 4096,
-        "is_embedding": False
+        "is_embedding": False,
+        "revision": "7dabda4d13d513e3e842b20f0d435c732f172cbe",
+        "sha256": "626b4a6678b86442240e33df819e00132d3ba7dddfe1cdc4fbb18e0a9615c62d",
+        "size": 2104932768,
+        # 研究・評価の目的に限るライセンス。商用で使う時は Alibaba Cloud に許諾を求める
+        "license": "qwen-research",
+        "license_url": "https://huggingface.co/Qwen/Qwen2.5-3B-Instruct-GGUF/blob/main/LICENSE",
+        "base_model": "Qwen/Qwen2.5-3B-Instruct",
+        "base_license": "qwen-research",
     },
     "r1-7b": {
         "repo_id": "unsloth/DeepSeek-R1-Distill-Qwen-7B-GGUF",
         "filename": "DeepSeek-R1-Distill-Qwen-7B-Q3_K_M.gguf",
         "description": "比較用の高度推論候補: DeepSeek-R1 Distill Qwen 7B Q3_K_M (RAM/速度を実測)",
         "context_size": 4096,
-        "is_embedding": False
+        "is_embedding": False,
+        "revision": "097680e4eed7a83b3df6b0bb5e5134099cadf1b0",
+        "sha256": "0931f946c6f439a3b5cc0226f39dce14c092c2ee4386be98f12ca6305cef7ec7",
+        "size": 3808390880,
+        "license": "apache-2.0",
+        "license_url": "https://huggingface.co/unsloth/DeepSeek-R1-Distill-Qwen-7B-GGUF",
+        "base_model": "deepseek-ai/DeepSeek-R1-Distill-Qwen-7B",
+        "base_license": "mit",
     },
     "qwen3-4b": {
         "repo_id": "Qwen/Qwen3-4B-GGUF",
         "filename": "Qwen3-4B-Q4_K_M.gguf",
         "description": "品質比較候補: Qwen3 4B Q4_K_M (約2.5GB、CPU負荷は3Bより大きめ)",
         "context_size": 8192,
-        "is_embedding": False
+        "is_embedding": False,
+        "revision": "bc640142c66e1fdd12af0bd68f40445458f3869b",
+        "sha256": "7485fe6f11af29433bc51cab58009521f205840f5b4ae3a32fa7f92e8534fdf5",
+        "size": 2497280256,
+        "license": "apache-2.0",
+        "license_url": "https://huggingface.co/Qwen/Qwen3-4B-GGUF/blob/main/LICENSE",
+        "base_model": "Qwen/Qwen3-4B",
+        "base_license": "apache-2.0",
     },
     "bge-m3": {
         "repo_id": "gpustack/bge-m3-GGUF",
         "filename": "bge-m3-Q4_K_M.gguf",
-        "description": "多言語高精度Embeddingモデル (約350MB, RAG外部知識用)",
+        "description": "多言語高精度Embeddingモデル (約420MB, RAG外部知識用)",
         "context_size": 8192,
-        "is_embedding": True
+        "is_embedding": True,
+        "revision": "2d48f1737679ad900d5c26c5aad5410e9c70fdca",
+        "sha256": "6d39681b26c61279ac1f82db35a04a05009e94c415b51c858ff571489a82fc06",
+        "size": 437778496,
+        "license": "mit",
+        "license_url": "https://huggingface.co/gpustack/bge-m3-GGUF",
+        "base_model": "BAAI/bge-m3",
+        "base_license": "mit",
     }
 }
 
@@ -121,6 +158,23 @@ def _local_file(info: Dict[str, Any]) -> Optional[Path]:
     return None
 
 
+def file_sha256(path: Path) -> str:
+    digest = hashlib.sha256()
+    with path.open("rb") as file:
+        for block in iter(lambda: file.read(1 << 20), b""):
+            digest.update(block)
+    return digest.hexdigest()
+
+
+def check_model_file(info: Dict[str, Any], path: Path) -> Optional[str]:
+    """一覧の size・sha256 とファイルを比べる。合えば None、違えば理由（書いていない項目は比べない）"""
+    if info.get("size") is not None and path.stat().st_size != int(info["size"]):
+        return f"大きさ {path.stat().st_size} != {info['size']}"
+    if info.get("sha256") and file_sha256(path) != str(info["sha256"]).lower():
+        return "SHA-256 が違います"
+    return None
+
+
 def get_model_path(model_key: str, auto_download: bool = True) -> Path:
     """
     指定されたキーまたは直接のファイルパスからモデルの絶対パスを解決する。
@@ -138,11 +192,18 @@ def get_model_path(model_key: str, auto_download: bool = True) -> Path:
             raise FileNotFoundError(f"モデル '{model_key}' が見つかりません。")
 
         print(f"\n[ModelManager] モデル '{model_key}' をダウンロード中 ({info['filename']})...")
+        if info.get("license"):
+            print(f"[ModelManager] ライセンス: {info['license']} {info.get('license_url', '')}".rstrip())
         hf_hub_download(
             repo_id=info["repo_id"],
             filename=info["filename"],
+            revision=info.get("revision"),
             local_dir=MODELS_DIR
         )
+        problem = check_model_file(info, local_path)
+        if problem:
+            local_path.unlink(missing_ok=True)
+            raise RuntimeError(f"モデル '{model_key}' の取得したファイルが一覧と合いません（{problem}）。消しました")
         print(f"[ModelManager] ダウンロード完了: {local_path.name}")
         return local_path
 
@@ -169,6 +230,8 @@ def list_available_models():
         status = "★ ローカル配置済" if exists else (
             "○ ファイルがありません" if info.get("path") else "○ 未ダウンロード (自動取得可)")
         print(f"  ファイル: {info.get('filename') or local_path} ({status})")
+        if info.get("license"):
+            print(f"  ライセンス: {info['license']} {info.get('license_url', '')}".rstrip())
     print("=" * 60)
 
 
