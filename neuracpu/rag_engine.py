@@ -17,7 +17,7 @@ except ImportError:
 
 from .code_index import CODE_EXTENSIONS, structure_code
 from .document_sources import discover_files, extract_file, file_fingerprint
-from .model_manager import get_model_path
+from .model_manager import get_model_path, get_model_spec
 from .paths import DOCS_DIR, MODELS_DIR
 
 DOCS_DIR.mkdir(exist_ok=True)
@@ -168,6 +168,13 @@ class LocalRAGEngine:
                                             model_key=self.reranker_model_key,
                                             threads=min(self.embedding_threads, 2))
         return self.reranker
+
+    def query_prefix(self) -> str:
+        """質問の埋め込みの前に付ける指示（モデル一覧の query_prefix）。資料の側には付けない。
+
+        Qwen3-Embedding のように、質問と資料で書き方を変えるモデルのため。bge-m3 には無い。
+        """
+        return str((get_model_spec(self.embedding_model_key) or {}).get("query_prefix") or "")
 
     def get_embedding(self, text: str) -> np.ndarray:
         self._init_embedder()
@@ -369,7 +376,7 @@ class LocalRAGEngine:
         dense_scores = np.zeros(len(self.chunks), dtype=np.float32)
         if use_dense and self.embeddings is not None and len(self.embeddings) == len(self.chunks):
             try:
-                q_vec = self.get_embedding(query)
+                q_vec = self.get_embedding(self.query_prefix() + query)
                 dense_scores = np.dot(self.embeddings, q_vec)
                 rankings.append([int(i) for i in np.argsort(dense_scores)[::-1][:candidate_k]])
                 rank_weights.append(1.0)

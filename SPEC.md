@@ -295,7 +295,7 @@ uv run --project <NeuraCPU の場所> --no-sync python -X utf8 -m neuracpu ollam
 - 版を上げる時は、新しい版の `revision`・`sha256`・`size` を書き換え、[7](#7-評価と計測) の評価で前の版と比べる。埋め込みモデルのファイルが変わると、索引は作り直しになる（埋め込みの同一性にファイルの大きさと更新時刻が入る）。
 - `catalog.json` の項目では、これらは任意。書いた項目だけ確かめる。
 
-この PC だけで別のモデルを試す時は、コードを変えずに `models/catalog.json`（Git 管理外）へ同じ形の項目を書きます。キーは `repo_id`＋`filename`（取得する GGUF）か `path`（手元の GGUF）、任意で `backend`、`load_options`（llama.cpp の読み込み設定の上書き。`n_gpu_layers` は常に 0）、`generation`（温度などの生成設定の上書き）、`server_url`・`server_model`（`openai-compatible` 用）です。
+この PC だけで別のモデルを試す時は、コードを変えずに `models/catalog.json`（Git 管理外）へ同じ形の項目を書きます。キーは `repo_id`＋`filename`（取得する GGUF）か `path`（手元の GGUF）、任意で `backend`、`load_options`（llama.cpp の読み込み設定の上書き。`n_gpu_layers` は常に 0）、`generation`（温度などの生成設定の上書き）、`server_url`・`server_model`（`openai-compatible` 用）です。埋め込みモデルには `query_prefix`（質問の埋め込みの前にだけ付ける指示。Qwen3-Embedding のように質問と資料で書き方を変えるモデル用）も書けます。
 
 ```json
 {
@@ -512,6 +512,36 @@ PiCar-X の Agent が読み上げる前に使う3つの検査（中身のない�
 - 正解の判定の言い回しは変えない。PiCar-X も `bench_qa.py` の同じ判定で基準値を取っているため、変えると比べられなくなる。
 - 根拠の中の別の数を答える件（上の「答えの検査」）は、直す処理を入れない。今回の63問で、根拠に正しい数があるのに別の数を答えたのは2問（既定のポートを BitNet の `18080` と答える、Wikipedia の間隔を 429 の時の `120` 秒と答える）だけだった。ほかは期待する語の言い換え（「1 から 8」など）か、根拠に答えがなかった問い。2問に合わせた処理は、ほかの資料で効くかを確かめられない。
 
+**埋め込みモデルと LLM の比較**（2026-12-14。上と同じ資料と質問、埋め込みの上限 1024）
+
+埋め込みモデル（`bench_search_profile.py --embedding-model`、答えのある38問・ない14問、しきい値は今の既定）:
+
+| 埋め込みモデル（ファイル） | 根拠に答えが入った数（250 字／700 字） | 見つけた数（250／700） | 「答えなし」（250／700） | 索引作り（250 字） | 検索の時間（中央値） |
+|---|---|---|---|---|---|
+| **bge-m3 Q4_K_M（今の既定、438 MB）** | 29／30 | 26／23 | 4／5 | 58 秒 | 74 ms |
+| bge-m3 Q8_0（635 MB） | 30／32 | 27／22 | 6／6 | 111 秒 | 101 ms |
+| Qwen3-Embedding-0.6B Q8_0（639 MB、Apache-2.0） | 30／29 | 23／12 | 6／10 | 192 秒 | 342 ms |
+
+- 埋め込みモデルは変えない。
+- **bge-m3 Q8_0：** 根拠に答えが入った問いは 250 字で1問、700 字で2問増え、減った問いはなかった。上位3件に正解の資料が入った数はどれも 37/38 で同じ。その代わり索引作りは約2倍、検索は約 30 ms 遅くなる。既定を変えると使う側の索引がすべて作り直しになるので、1〜2問の差では変えない。
+- **Qwen3-Embedding-0.6B：** 根拠の当たりは増えず（700 字では1問増えて2問減った）、索引作りは約3倍、検索は約5倍遅い。類似度の幅が bge-m3 と違うので、検索サーバーのしきい値も決め直しが要る（700 字で見つけた数が 23 → 12）。
+- 比べた2つは、取得する版と SHA-256 を `bench_search_profile.py` の `CANDIDATE_EMBEDDINGS` に書いた。組み込みの一覧には加えていない。
+- リランカー（`--reranker`）は今回は測っていない（モデルの取得が要るため）。
+
+LLM（`bench_answer_checks.py`、63問、温度0、Ollama）:
+
+| モデル・答えの作り方 | 答えのある問い | 答えのない問い（「不足」も断りに数える） | 1問の時間（中央値） | 答えの長さ（中央値） |
+|---|---|---|---|---|
+| Qwen2.5-3B・検索サーバーの形 | 27/47 | 12/16（12/16） | 8.7s | 17 字 |
+| qwen3.5:4b-text・検索サーバーの形 | 25/47 | 14/16（14/16） | 13.5s | 32 字 |
+| Qwen2.5-3B・CLI の形 | 29/47 | 6/16（15/16） | 23.2s | 67 字 |
+| qwen3.5:4b-text・CLI の形 | 34/47 | 13/16（15/16） | 32.4s | 264 字 |
+
+- 既定の LLM は変えない。
+- 検索サーバーの形では、合計が同じ 39/63 だった。
+- CLI の形で qwen3.5:4b が答えのある問いで5問多く見えるのは、長い答えが期待する語をたまたま含むことが多いため。違いが出た16問を手で見ると、4B だけが正しかったのが約5問、3B だけが正しかったのが4問。4B は「明記されていない」と書きながら根拠を引用して正解の語を含んだ答えが3〜4問あった。採点が見落とした正解は 3B・4B に1問ずつあった（「1.2」「30 秒程度」）。実質の差は1〜2問で、時間は約4割長い。
+- Qwen3.5-4B は Apache-2.0 で、既定の Qwen2.5-3B（Qwen Research License）と違い商用でも使える。ただし Qwen の公式の GGUF はなく、NeuraCPU の llama-cpp-python で動くかは確かめていない。ライセンスのために既定を替えるかは、正しさとは別の判断になる。
+
 ### 7.3 再現方法
 
 ```powershell
@@ -526,6 +556,10 @@ uv run python scripts/bench_answer_checks.py
 uv run python scripts/bench_answer_checks.py --analyze-only  # 保存した答えを数え直す
 # CLI の答え方の切り分け（Qwen2.5-3B だけ。この PC で約1時間半）
 uv run python scripts/bench_answer_checks.py --models neuracpu-qwen2.5-3b --styles search,search-all,search-cliprompt,cli,cli-shortprompt --answers data/bench/cli_styles_answers.json --output data/bench/cli_styles.json
+# 埋め込みモデルの比較（候補は scripts/download_models.py ではなく、bench の CANDIDATE_EMBEDDINGS の版から取得する）
+uv run python scripts/bench_search_profile.py --embedding-model bge-m3-q8 --chunks 250:60,700:100 --output data/bench/embed_bge-m3-q8.json
+# LLM の比較（qwen3.5:4b-text）
+uv run python scripts/bench_answer_checks.py --models qwen3.5:4b-text --styles search,cli --answers data/bench/llm_qwen35_answers.json --output data/bench/llm_qwen35.json
 ```
 
 ## 8. 設計の判断
