@@ -319,3 +319,24 @@ def test_commands_dispatch_and_help(session, capsys):
     out = capsys.readouterr().out
     assert "/apply" in out and "grounded_qa" in out
     assert dispatch(session, "ふつうの質問") is None
+
+
+def test_query_prefix_is_added_to_the_question_only(tmp_path, catalog, monkeypatch):
+    import numpy as np
+
+    from neuracpu.rag_engine import LocalRAGEngine
+
+    model_manager.register_model("prefixed-embed", path=str(tmp_path / "e.gguf"), is_embedding=True,
+                                 query_prefix="Query:")
+    rag = LocalRAGEngine(embedding_model_key="prefixed-embed", cache_file=tmp_path / "i.npz")
+    assert rag.query_prefix() == "Query:"
+    assert LocalRAGEngine(cache_file=tmp_path / "j.npz").query_prefix() == ""  # bge-m3 には付けない
+
+    seen = []
+    monkeypatch.setattr(rag, "get_embedding", lambda text: seen.append(text) or np.ones(2, dtype=np.float32))
+    rag.chunks = [{"text": "ポートは 18765", "source": "a.md", "source_root": ".", "path": "a.md",
+                   "start_line": 1, "end_line": 1}]
+    rag.embeddings = np.ones((1, 2), dtype=np.float32)
+    rag._build_lexical_index()
+    rag.search("ポート", top_k=1)
+    assert seen == ["Query:ポート"]

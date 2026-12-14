@@ -481,6 +481,7 @@ class Service:
         cache_file: Path,
         threads: int,
         profile: SearchProfile = DEFAULT_SEARCH_PROFILE,
+        embedding_model_key: str = "bge-m3",
     ):
         # 重い依存（numpy・llama-cpp-python）はここで読む。テストや他のアプリが関数だけを使えるように
         from . import document_sources
@@ -493,7 +494,8 @@ class Service:
         self.profile = profile
         self.tokens = _tokens
         self.sources = [path for path in sources if path.exists()]
-        self.rag = LocalRAGEngine(embedding_threads=threads, cache_file=cache_file)
+        self.rag = LocalRAGEngine(embedding_threads=threads, cache_file=cache_file,
+                                  embedding_model_key=embedding_model_key)
         # 既定の700文字より細かく切ると、1つの資料から多くの箇所を拾える（NeuraCPU は1資料2件まで）
         # 変更検知の再索引も同じ大きさで切るよう、索引の関数を差し替える
         self.rag.index_roots = functools.partial(

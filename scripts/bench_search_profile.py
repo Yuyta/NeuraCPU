@@ -53,6 +53,31 @@ CORPUS_FILES = ("README.md", "SPEC.md")
 CORPUS_DIRS = ("docs",)
 DEFAULT_CHUNKS = "200:50,250:60,300:75,400:100,500:120,700:100"
 
+# 比べるための埋め込みモデル（組み込みの一覧には無いもの）。--embedding-model で選ぶ。
+# 取得は版を固定し、SHA-256 は Hugging Face の値と同じ（2026-12-14 に確認）
+CANDIDATE_EMBEDDINGS = {
+    "bge-m3-q8": {
+        "repo_id": "gpustack/bge-m3-GGUF",
+        "filename": "bge-m3-Q8_0.gguf",
+        "revision": "2d48f1737679ad900d5c26c5aad5410e9c70fdca",
+        "sha256": "950f4a8e5e19477a6d3c26d2f162233c20002c601f75e4b002e3239997821167",
+        "size": 634553760,
+        "is_embedding": True,
+        "license": "mit",
+    },
+    "qwen3-embedding-0.6b": {
+        "repo_id": "Qwen/Qwen3-Embedding-0.6B-GGUF",
+        "filename": "Qwen3-Embedding-0.6B-Q8_0.gguf",
+        "revision": "370f27d7550e0def9b39c1f16d3fbaa13aa67728",
+        "sha256": "06507c7b42688469c4e7298b0a1e16deff06caf291cf0a5b278c308249c3e439",
+        "size": 639150592,
+        "is_embedding": True,
+        "license": "apache-2.0",
+        # モデルの説明にある既定の指示（質問の側だけに付ける）
+        "query_prefix": "Instruct: Given a web search query, retrieve relevant passages that answer the query\nQuery:",
+    },
+}
+
 
 @dataclass(frozen=True)
 class Thresholds:
@@ -240,6 +265,8 @@ def main(argv=None):
     parser.add_argument("--threads", type=int, default=4)
     parser.add_argument("--embed-max-tokens", type=int, default=None,
                         help="埋め込みに読ませるトークン数の上限（rag_engine.EMBED_MAX_TOKENS の比較用）")
+    parser.add_argument("--embedding-model", default="bge-m3",
+                        help=f"埋め込みモデルのキー（一覧のキーか {', '.join(CANDIDATE_EMBEDDINGS)}）")
     parser.add_argument("--work-dir", default=str(ROOT / "data" / "bench"))
     parser.add_argument("--output", default=None, help="既定は <work-dir>/search_profile.json")
     args = parser.parse_args(argv)
@@ -249,6 +276,12 @@ def main(argv=None):
 
     if args.embed_max_tokens:
         rag_engine.EMBED_MAX_TOKENS = args.embed_max_tokens
+    from neuracpu.model_manager import get_model_spec, register_model
+
+    if args.embedding_model in CANDIDATE_EMBEDDINGS and not get_model_spec(args.embedding_model):
+        register_model(args.embedding_model, **CANDIDATE_EMBEDDINGS[args.embedding_model])
+    if not get_model_spec(args.embedding_model):
+        parser.error(f"埋め込みモデル {args.embedding_model} がありません")
 
     work = Path(args.work_dir)
     if args.corpus_rev:
@@ -266,13 +299,15 @@ def main(argv=None):
         "max_chars": args.max_chars,
         "top_k": args.top_k,
         "embed_max_tokens": rag_engine.EMBED_MAX_TOKENS,
+        "embedding_model": args.embedding_model,
         "configs": [],
     }
     for chars, overlap, align in parse_chunks(args.chunks):
         profile = SearchProfile(chunk_chars=chars, chunk_overlap=overlap, chunk_align=align)
-        cache = work / "index" / f"index.{profile.cache_id}.npz"
+        model_tag = "" if args.embedding_model == "bge-m3" else f"{args.embedding_model}."
+        cache = work / "index" / f"index.{model_tag}{profile.cache_id}.npz"
         cache.parent.mkdir(parents=True, exist_ok=True)
-        service = Service(sources, cache, args.threads, profile)
+        service = Service(sources, cache, args.threads, profile, embedding_model_key=args.embedding_model)
         rows = measure(service, gold, args.max_chars, args.top_k)
         entry = {
             "chunk_chars": chars,
