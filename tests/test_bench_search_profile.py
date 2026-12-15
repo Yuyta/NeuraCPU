@@ -7,7 +7,7 @@ from pathlib import Path
 
 import pytest
 
-from neuracpu import search_server as server
+from neuracpu import search_profile
 
 ROOT = Path(__file__).resolve().parents[1]
 spec = importlib.util.spec_from_file_location("bench_search_profile", ROOT / "scripts" / "bench_search_profile.py")
@@ -19,7 +19,7 @@ spec.loader.exec_module(bench)
 @pytest.mark.parametrize("dense,sparse", [(0.7, 0.0), (0.55, 12.0), (0.55, 5.0), (0.3, 30.0), (0.62, 0.0)])
 def test_thresholds_judge_like_the_server(dense, sparse):
     result = {"dense_score": dense, "sparse_score": sparse}
-    assert bench.CURRENT.accepts(dense, sparse) == server.is_relevant(result)
+    assert bench.CURRENT.accepts(dense, sparse) == search_profile.is_relevant(result)
 
 
 def row(split, answerable, hit, dense, sparse):

@@ -7,7 +7,7 @@ import math
 import sys
 import time
 from pathlib import Path
-from typing import Any, Dict, Iterable, List, Set
+from typing import Any, Dict, Iterable
 
 # scripts/ から直接実行しても neuracpu パッケージ（リポジトリ直下）を読めるようにする
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))

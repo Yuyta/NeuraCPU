@@ -5,7 +5,6 @@ NeuraCPU コード差分・自動適用モジュール (Code Applier & Patch Too
 - 差分 (Unified Diff) 表示
 - ローカルファイルへの自動適用
 """
-import os
 import re
 import difflib
 from pathlib import Path

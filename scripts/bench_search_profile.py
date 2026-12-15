@@ -41,11 +41,8 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
-from neuracpu.search_server import (
-    DEFAULT_SEARCH_PROFILE,
-    SearchProfile,
-    select_evidence,
-)
+from neuracpu.passages import select_evidence
+from neuracpu.search_profile import DEFAULT_SEARCH_PROFILE, SearchProfile
 
 # 質問を書いた時の NeuraCPU の文書の版。質問を書き直した時だけ変える
 CORPUS_REV = "f47e3db"
@@ -86,7 +83,7 @@ class Thresholds:
     strong_dense: float
 
     def accepts(self, dense: float, sparse: float) -> bool:
-        """search_server.is_relevant と同じ判定"""
+        """search_profile.is_relevant と同じ判定"""
         return dense >= self.strong_dense or (dense >= self.min_dense and sparse >= self.min_sparse)
 
 

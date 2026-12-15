@@ -1,4 +1,4 @@
-# Python-generated files
+# Python
 __pycache__/
 *.py[oc]
 build/
@@ -9,20 +9,17 @@ wheels/
 # Virtual environments and tool caches
 .venv
 .pytest_cache/
+.ruff_cache/
 
-# Local model weights, indexes, user-selected paths, and generated benchmarks
-models/*.gguf
-models/reranker/
-models/fastembed/
+# Everything below belongs to one PC or one user
+# Model weights and the optional local model list (neuracpu/model_manager.py)
+/models/
+# Search indexes and embedding caches
 *.npz
+# Folders registered with /addsource
 docs/sources.json
-docs/*_results.json
-docs/model_benchmark_results.json
-logs/
-models/.cache/
-# この PC だけのモデル一覧の追加（neuracpu/model_manager.py を参照）
-models/catalog.json
-# bench_speed.py / bench_qa.py の結果
-bench_*.json
-# サービスの実行データ（使う側ごとの検索の索引、Ollama 登録用の Modelfile）
+# Run data of services and benchmark results
 /data/
+logs/
+docs/*_results.json
+bench_*.json

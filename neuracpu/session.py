@@ -83,7 +83,7 @@ class AssistantSession:
             self.rag.chunks, self.rag.embeddings = [], None
 
     def load_project(self, path: str) -> None:
-        analyzer = ProjectAnalyzer(path, rag_engine=self.rag)
+        analyzer = ProjectAnalyzer(path)
         analyzer.scan_project()
         analyzer.generate_tree()
         applier = CodeApplier(path)

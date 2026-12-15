@@ -133,7 +133,7 @@ band(500, 124, "Inference")
 band(636, 100, "Data")
 
 # interface
-s.registry(X1, 188, W1, "entry", "CLI", "main.py · cli.py · commands.py",
+s.registry(X1, 188, W1, "entry", "CLI", "main.py · commands.py",
            [["/sources", "/model", "+ command"]])
 s.box(X2, 188, W2, BH, "entry", "HTTP Search API", ["neuracpu serve · :18765", "~no LLM, caller answers"],
       size=12, center=True)
@@ -147,7 +147,7 @@ s.box(X1, 404, W1, BH, "orch", "Session · toolkit", ["session.py: generate · h
 s.parts.append(f'<rect x="{X2 - 8}" y="296" width="{X3 + W3 - X2 + 16}" height="88" rx="12" fill="none" '
                'stroke="#D4911A" stroke-width="1.2" stroke-dasharray="5 4"/>')
 s.box(X2, 304, W2, BH, "cap", "Retrieval engine", ["BM25 + dense + RRF", "~rag_engine.py"], size=12, center=True)
-s.box(X3, 304, W3, BH, "cap", "Web search", ["Brave · web_search.py", "~Wikipedia: HTTP API only"], size=12, center=True)
+s.box(X3, 304, W3, BH, "cap", "Web search", ["Brave · web_search.py", "~wikipedia.py: HTTP API only"], size=12, center=True)
 
 # inference
 s.registry(X1, 512, W1, "orch", "LLM backends", "llm/ · same ChatModel interface",

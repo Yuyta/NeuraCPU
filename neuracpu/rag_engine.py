@@ -2,7 +2,6 @@
 from __future__ import annotations
 
 import hashlib
-import json
 import re
 import time
 from pathlib import Path
@@ -101,12 +100,17 @@ class LocalRAGEngine:
 
     def __init__(self, embedding_threads: int = 4, cache_file: Optional[str | Path] = None,
                  embedding_model_key: str = "bge-m3", enable_dense: bool = True,
-                 reranker_model_key: Optional[str] = None, dense_min_score: float = 0.27):
+                 reranker_model_key: Optional[str] = None, dense_min_score: float = 0.27,
+                 chunk_size: int = 700, chunk_overlap: int = 100, chunk_align: bool = False):
         self.embedding_threads = max(1, int(embedding_threads))
         self.embedding_model_key = embedding_model_key
         self.enable_dense = enable_dense
         self.reranker_model_key = reranker_model_key
         self.dense_min_score = float(dense_min_score)
+        # 資料の切り方。変更を検知した時の再索引も同じ値で切る
+        self.chunk_size = chunk_size
+        self.chunk_overlap = chunk_overlap
+        self.chunk_align = chunk_align
         self.reranker = None
         self.embedding_model = None
         self.cache_file = Path(cache_file) if cache_file else CACHE_FILE
@@ -198,9 +202,7 @@ class LocalRAGEngine:
             return False
         return True
 
-    def index_roots(self, roots: Sequence[str | Path], chunk_size: int = 700,
-                    chunk_overlap: int = 100, force_rebuild: bool = False,
-                    chunk_align: bool = False) -> int:
+    def index_roots(self, roots: Sequence[str | Path], force_rebuild: bool = False) -> int:
         roots = [Path(root).expanduser().resolve() for root in roots]
         files = discover_files(roots)
         raw_chunks: List[Dict[str, Any]] = []
@@ -220,10 +222,11 @@ class LocalRAGEngine:
                 content_hash = file_fingerprint(path)
                 ext = path.suffix.lower()
                 if ext in CODE_EXTENSIONS:
-                    pieces = structure_code(path, text, max(chunk_size, 500), chunk_overlap)
+                    pieces = structure_code(path, text, max(self.chunk_size, 500), self.chunk_overlap)
                 else:
                     pieces = [{"text": piece, "line_start": line_start, "line_end": line_end, "symbol": "", "references": []}
-                              for piece, line_start, line_end in _chunk_text(text, chunk_size, chunk_overlap, chunk_align)]
+                              for piece, line_start, line_end in _chunk_text(
+                                  text, self.chunk_size, self.chunk_overlap, self.chunk_align)]
                 occurrences: Dict[str, int] = {}
                 for chunk_no, piece_info in enumerate(pieces):
                     piece = piece_info["text"]
@@ -332,16 +335,6 @@ class LocalRAGEngine:
         print("[RAG] ファイル変更を検出。差分を索引中...")
         self.index_roots(roots)
         return True
-
-    def load_and_index_docs(self, chunk_size: int = 700, chunk_overlap: int = 100,
-                            force_rebuild: bool = False, roots: Optional[Sequence[str | Path]] = None):
-        configured_roots = list(roots) if roots else [DOCS_DIR]
-        if not discover_files([Path(root) for root in configured_roots]):
-            print("[RAG] 指定した情報源に対応ファイルがありません")
-            self.chunks = []
-            self.embeddings = None
-            return
-        self.index_roots(configured_roots, chunk_size, chunk_overlap, force_rebuild)
 
     def _lexical_rank(self, query: str) -> Tuple[List[int], np.ndarray]:
         if not self.chunks:

@@ -9,7 +9,7 @@ NeuraCPU の仮想環境で実行する（検索に NeuraCPU の LocalRAGEngine 
 質問の組:
 - examples: 付属の例の資料（docs/）と qa_data.EXAMPLE_QA。既定で測る
 - --qa-file: 他のアプリの資料と質問。JSON は [[質問, [期待する語, ...]], ...]。組の名前はファイル名。
-  --source で資料を指定する（例: PiCar-X は `python -m src.neuracpu.eval_data --write-qa` で書き出せる）
+  --source で資料を指定する
 
 他のアプリの条件で測る時は、アプリ側の設定を渡す（NeuraCPU にアプリ固有の値を持たない）:
 - --profile: 検索プロファイル（検索サーバーの --profile と同じ TOML）。細かい索引の切り方に使う
@@ -42,11 +42,8 @@ sys.path.insert(0, str(SCRIPTS_DIR))  # qa_data
 sys.path.insert(0, str(SCRIPTS_DIR.parent))  # neuracpu パッケージ
 from qa_data import EXAMPLE_QA, UNKNOWN_MARKERS  # noqa: E402
 from neuracpu.prompts import SYSTEM_BASE  # noqa: E402
-from neuracpu.search_server import (  # noqa: E402
-    DEFAULT_SEARCH_PROFILE,
-    load_search_profile,
-    select_evidence,
-)
+from neuracpu.passages import select_evidence  # noqa: E402
+from neuracpu.search_profile import DEFAULT_SEARCH_PROFILE, load_search_profile  # noqa: E402
 
 EVIDENCE_CHARS = 700  # 検索サーバーの POST /search の max_chars の既定と同じ
 
@@ -269,11 +266,12 @@ def main():
     for name, sources, questions in plan:
         rag = LocalRAGEngine(embedding_threads=4, cache_file=out_dir / f"rag_cache_{name}.npz")
         rag.index_roots(sources)
-        fine = LocalRAGEngine(embedding_threads=4, cache_file=out_dir / f"rag_fine_{name}.npz")
-        fine.index_roots(
-            sources, chunk_size=profile.chunk_chars, chunk_overlap=profile.chunk_overlap,
+        fine = LocalRAGEngine(
+            embedding_threads=4, cache_file=out_dir / f"rag_fine_{name}.npz",
+            chunk_size=profile.chunk_chars, chunk_overlap=profile.chunk_overlap,
             chunk_align=profile.chunk_align,
         )
+        fine.index_roots(sources)
         datasets[name] = (rag, fine, questions)
 
     report = {"created": time.strftime("%Y-%m-%d %H:%M:%S"), "retrieval": {}, "answers": []}

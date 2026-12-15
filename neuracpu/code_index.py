@@ -4,7 +4,7 @@ from __future__ import annotations
 import ast
 import re
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Sequence, Tuple
+from typing import Any, Dict, List, Tuple
 
 PYTHON_EXTENSIONS = {".py", ".pyi"}
 CODE_EXTENSIONS = {
