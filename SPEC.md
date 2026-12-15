@@ -38,7 +38,7 @@ NeuraCPU は、**GPU を使わず CPU だけで動くローカル AI アシス�
 | コードの分割 | `neuracpu/code_index.py` | Python は AST、他の言語は宣言で関数・クラス単位に分割し、参照する識別子を記録 |
 | reranker（任意） | `neuracpu/cpu_reranker.py` | ONNX の Cross-Encoder（BGE reranker v2 m3）で上位候補を採点 |
 | Web 検索 | `neuracpu/web_search.py` | Brave Search API と、公開 HTTPS ページの本文取得 |
-| 検索サーバー | `neuracpu/search_server.py`（起動口 `search_server.py`） | 他のアプリ向けに検索だけを HTTP で提供（LLM は使わない） |
+| 検索サーバー | `neuracpu/search_server.py`（起動は `python -m neuracpu serve`） | 他のアプリ向けに検索だけを HTTP で提供（LLM は使わない） |
 | モデル管理 | `neuracpu/model_manager.py` | モデルの一覧（組み込み＋`models/catalog.json`）と、無い時の Hugging Face からの取得 |
 | BitNet（任意） | `neuracpu/bitnet_server.py` | BitNet.cpp の CPU サーバーを起動し、同じ形で呼ぶ（`llm/bitnet_backend.py` から使う） |
 | プロジェクト解析 | `neuracpu/project_analyzer.py` | `--project` のファイル構成ツリー |
@@ -54,7 +54,6 @@ NeuraCPU/
 ├── assets/                 仕様書の図（scripts/make_diagrams.py で作り直せる）
 ├── main.py                 対話 CLI の起動口
 ├── cli.py                  互換の起動口（main.py と同じ）
-├── search_server.py        検索サーバーの起動口（他のアプリとの約束で、この場所に置く）
 ├── neuracpu/               本体のパッケージ（表 1 の部品）
 │   ├── llm/                  推論バックエンド（登録簿）
 │   └── tasks/                タスク（登録簿）
@@ -128,7 +127,7 @@ NeuraCPU/
 - 上位 3 ページまで（検索サーバーでは 2 ページ）を並列に取得する。取得するのは公開 HTTPS だけで、ローカル・プライベートの IP アドレスへの接続はリダイレクト先も含めて拒否する。`robots.txt` を読めない時は取得しない。1 ページ 1 MB・8 秒まで、本文は 12,000 字まで。
 - 根拠には `[W番号]`、タイトル、URL、公開日、取得日、取得の状態を付ける。
 
-### 3.6 HTTP 検索サーバー（`search_server.py`）
+### 3.6 HTTP 検索サーバー（`python -m neuracpu serve`）
 
 他のアプリ（例: PiCar-X の会話 Agent）が、NeuraCPU のモジュールを読まずに検索だけを使うためのサーバーです。LLM は読み込まず、回答は呼び出し側が作ります。
 
@@ -193,7 +192,7 @@ uv run python main.py [オプション]      # cli.py でも同じ
 
 #### 起動（`python -m neuracpu serve`）
 
-呼び出し側は NeuraCPU の場所だけを知り、作業フォルダを NeuraCPU にして次の形で起動します。`.venv` の場所や `search_server.py` の置き場所は知らなくてよい形です。
+呼び出し側は NeuraCPU の場所だけを知り、作業フォルダを NeuraCPU にして次の形で起動します。`.venv` の場所や NeuraCPU の中のファイルは知らなくてよい形です。
 
 ```powershell
 uv run --project <NeuraCPU の場所> --no-sync python -X utf8 -m neuracpu serve --port 18765 --instance <使う側の名前> [--profile <設定.toml>] [--owner-pid <使う側の PID>] --source <資料> [--source ...]
@@ -213,7 +212,6 @@ uv run --project <NeuraCPU の場所> --no-sync python -X utf8 -m neuracpu serve
 | `--owner-pid` | なし。指定するとそのプロセスが終わった時に止まる |
 | `--port` | `18765` |
 | `--threads` | `4`（埋め込みのスレッド数） |
-| `--cache-file` | なし。移行期間の互換で、指定すると索引の場所を直接決める（`--instance`・`--data-dir` は使わない） |
 
 起動に失敗した時の出力（呼び出し側はこの文言で利用者への案内を決める）:
 
@@ -224,8 +222,6 @@ uv run --project <NeuraCPU の場所> --no-sync python -X utf8 -m neuracpu serve
 | 依存が入っていない（`uv sync` 前。`--no-sync` だと uv が空の `.venv` を作ってから失敗する） | `[neuracpu] error: NeuraCPU の依存が入っていません（<モジュール>）。NeuraCPU のフォルダで uv sync を実行してください` | 3 |
 | NeuraCPU が古く `serve` がない（2026-12-07 より前） | `No module named neuracpu.__main__; 'neuracpu' is a package and cannot be directly executed` | 1 |
 | コマンドの打ち間違い | `python -m neuracpu: error: 不明なコマンド '<名前>'（serve / ollama-register）` | 2 |
-
-移行期間の互換として、これまでの起動（`.\.venv\Scripts\python.exe search_server.py --port 18765 --cache-file <索引.npz> --source <資料> [--profile <設定.toml>]`）もそのまま使えます。
 
 #### Ollama への登録（`python -m neuracpu ollama-register`）
 
@@ -253,7 +249,7 @@ uv run --project <NeuraCPU の場所> --no-sync python -X utf8 -m neuracpu ollam
 | `table_cells` | `false` | HTML表のセルを区切る。省略時は従来互換として `NEURACPU_TABLE_CELLS` を参照 |
 | `chunk_align` | `false` | 次のチャンクを文（行）の頭から始める。NeuraCPU の資料では効果がなかった（[7.2](#72-計測結果の要約)）。`false` の時は設定の ID に入らない |
 
-`serve` の索引は、プロファイルの有無にかかわらず `<data-dir>/search/<instance>/index.<設定の ID>.npz` に置きます。`--cache-file` を使う互換の起動では、プロファイルを指定した時だけベース名に ID を付け（`index.npz` → `index.<profile-id>.npz`）、省略した時は指定したパスをそのまま使います。検索結果の根拠文字数は起動設定ではなく、`POST /search` の `max_chars`（省略時700）で要求ごとに指定します。
+`serve` の索引は、プロファイルの有無にかかわらず `<data-dir>/search/<instance>/index.<設定の ID>.npz` に置きます。検索結果の根拠文字数は起動設定ではなく、`POST /search` の `max_chars`（省略時700）で要求ごとに指定します。
 
 - `GET /health` → `{"ok": true, "api": "1.1", "features": ["profile", "serve"], "profile": "<id>", "chunks": 25, "sources": ["manual.html"], "web": "wikipedia", "index_seconds": 3.1}`
   - `api`: HTTP の約束の版。major（`1`）は互換性のない変更の時だけ上げる。使う側は major が違えば使わない。`api` がない古いサーバーは `1.0` とみなす
@@ -358,7 +354,6 @@ class SummaryTask(Task):
 | `models/catalog.json` | 利用者が書く | この PC だけのモデル一覧の追加（[4.5](#45-モデル)） |
 | `docs/knowledge_cache.npz` | CLI | チャンク ID・内容のハッシュ・埋め込み |
 | `data/search/<instance>/index.<設定の ID>.npz` | 検索サーバー（`serve`） | 同上 |
-| `--cache-file` で指定した場所 | 検索サーバー（移行期間の互換の起動） | 同上 |
 | `data/ollama/<名前>.Modelfile` | `ollama-register` | 同上 |
 | `.neuracpu_eval_cache.npz`、`.neuracpu_answer_eval_cache.npz`、`rag_cache_*.npz` | 評価スクリプト | 同上 |
 | `docs/*_results.json`、`bench_*.json` | 評価スクリプト | 計測の結果 |

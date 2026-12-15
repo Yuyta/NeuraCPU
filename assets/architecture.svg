@@ -34,7 +34,7 @@
 <text x="304.2" y="251" font-size="11" fill="#6B7280" font-weight="600">+ command</text>
 <rect x="420" y="188" width="230" height="72" rx="10" fill="#EAF2FF" stroke="#3D7BD9" stroke-width="1.6"/>
 <text x="535.0" y="212" font-size="14" font-weight="700" fill="#111827" text-anchor="middle">HTTP Search API</text>
-<text x="535.0" y="234" font-size="12" fill="#374151" text-anchor="middle">search_server.py · :18765</text>
+<text x="535.0" y="234" font-size="12" fill="#374151" text-anchor="middle">neuracpu serve · :18765</text>
 <text x="535.0" y="253" font-size="12" fill="#6B7280" text-anchor="middle">no LLM, caller answers</text>
 <rect x="670" y="188" width="236" height="72" rx="10" fill="#EAF2FF" stroke="#3D7BD9" stroke-width="1.6"/>
 <text x="788.0" y="212" font-size="14" font-weight="700" fill="#111827" text-anchor="middle">Scripts</text>

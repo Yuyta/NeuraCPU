@@ -40,13 +40,11 @@ def test_different_settings_get_different_index_files(tmp_path):
     assert default != tuned and default.parent == tuned.parent
 
 
-def test_cache_file_keeps_the_old_contract(tmp_path):
-    cache = tmp_path / "index_v3.npz"
-    assert server.index_cache_path(server.parse_args(["--cache-file", str(cache)])) == cache
-    profile = tmp_path / "p.toml"
-    profile.write_text("chunk_chars = 250\n", encoding="utf-8")
-    with_profile = server.parse_args(["--cache-file", str(cache), "--profile", str(profile)])
-    assert server.index_cache_path(with_profile).name.startswith("index_v3.")
+def test_callers_cannot_name_the_index_file(tmp_path, capsys):
+    """移行期間の --cache-file は消した。索引の場所は NeuraCPU が決める"""
+    with pytest.raises(SystemExit):
+        server.parse_args(["--cache-file", str(tmp_path / "index.npz")])
+    assert "unrecognized arguments" in capsys.readouterr().err
 
 
 @pytest.mark.parametrize("name", ["PiCarX", "-x", "a b", "../up", "x" * 41, ""])

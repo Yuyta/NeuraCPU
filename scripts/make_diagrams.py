@@ -135,7 +135,7 @@ band(636, 100, "Data")
 # interface
 s.registry(X1, 188, W1, "entry", "CLI", "main.py · cli.py · commands.py",
            [["/sources", "/model", "+ command"]])
-s.box(X2, 188, W2, BH, "entry", "HTTP Search API", ["search_server.py · :18765", "~no LLM, caller answers"],
+s.box(X2, 188, W2, BH, "entry", "HTTP Search API", ["neuracpu serve · :18765", "~no LLM, caller answers"],
       size=12, center=True)
 s.box(X3, 188, W3, BH, "entry", "Scripts", ["scripts/", "~benchmarks · evaluation"], size=12, center=True)
 
@@ -196,7 +196,7 @@ s.save("architecture.svg")
 
 # ---------------------------------------------------------------- query_flow.svg
 q = SVG(1200, 900, "質問から回答まで",
-        "A: CLI の 1 回の質問 / B: 索引づくり / C: ローカル検索の中身（search_server も同じ検索を使う）")
+        "A: CLI の 1 回の質問 / B: 索引づくり / C: ローカル検索の中身（検索サーバーも同じ検索を使う）")
 q.text(28, 98, "A. CLI の 1 回の質問（既定のタスク neuracpu/tasks/grounded_qa.py）", size=15)
 steps = [
     ("1. 入力", ["/local /web /think", "などの接頭辞を外す", "~/sources /reindex 等の", "~管理コマンドは即実行"]),
@@ -253,7 +253,7 @@ for x, w, title, lines in pipe:
         q.arrow([(prev, 618), (x - 2, 618)])
     prev = x + w
 q.text(1116, 712, "→ CLI は根拠として LLM へ", size=12, weight="600", color="#1F2937", anchor="middle")
-q.text(28, 770, "search_server.py の場合（他のアプリ向け。LLM は使わない）", size=13.5, color="#374151")
+q.text(28, 770, "検索サーバー（neuracpu serve）の場合（他のアプリ向け。LLM は使わない）", size=13.5, color="#374151")
 srv = [
     (1010, 168, "関連度ゲート", ["上位 1 件が", "cos ≥ 0.62、または", "cos ≥ 0.5 かつ BM25 ≥ 11"]),
     (790, 190, "要点だけ抽出", ["質問と重なる行＋次の行", "上位から順に字数を配分", "~既定 700 字（200〜4000）"]),
