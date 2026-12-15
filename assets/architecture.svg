@@ -2,7 +2,7 @@
 <defs><marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#4B5563"/></marker></defs>
 <rect x="0" y="0" width="1200" height="830" rx="16" fill="#FFFFFF"/>
 <text x="28" y="40" font-size="22" font-weight="700" fill="#111827">NeuraCPU architecture</text>
-<text x="28" y="64" font-size="13" fill="#4B5563">Everything inside the frame runs on the local CPU. Only search queries and first-run model downloads leave the machine.</text>
+<text x="28" y="64" font-size="13" fill="#4B5563">Everything inside the frame runs on the local CPU. Going out: search queries, fetching the Web pages they find, and first-run model downloads.</text>
 <text x="44" y="109" font-size="13.5" font-weight="700" fill="#4B5563" text-anchor="start">Clients</text>
 <rect x="150" y="76" width="250" height="56" rx="10" fill="#FFFFFF" stroke="#B8BEC7" stroke-width="1.6"/>
 <text x="275.0" y="100" font-size="14" font-weight="700" fill="#111827" text-anchor="middle">User</text>
@@ -58,8 +58,8 @@
 <text x="535.0" y="369" font-size="12" fill="#6B7280" text-anchor="middle">rag_engine.py</text>
 <rect x="670" y="304" width="236" height="72" rx="10" fill="#FFF5E3" stroke="#D4911A" stroke-width="1.6"/>
 <text x="788.0" y="328" font-size="14" font-weight="700" fill="#111827" text-anchor="middle">Web search</text>
-<text x="788.0" y="350" font-size="12" fill="#374151" text-anchor="middle">Brave · Wikipedia (ja)</text>
-<text x="788.0" y="369" font-size="12" fill="#6B7280" text-anchor="middle">web_search.py</text>
+<text x="788.0" y="350" font-size="12" fill="#374151" text-anchor="middle">Brave · web_search.py</text>
+<text x="788.0" y="369" font-size="12" fill="#6B7280" text-anchor="middle">Wikipedia: HTTP API only</text>
 <rect x="150" y="512" width="250" height="101" rx="10" fill="#E8F6EE" stroke="#2E9E5B" stroke-width="1.6"/>
 <text x="162" y="534" font-size="14" font-weight="700" fill="#111827" text-anchor="start">LLM backends</text>
 <text x="162" y="552" font-size="12" font-weight="400" fill="#374151" text-anchor="start">llm/ · same ChatModel interface</text>
@@ -95,13 +95,16 @@
 <text x="788.0" y="694" font-size="12" fill="#374151" text-anchor="middle">*.npz vectors</text>
 <text x="788.0" y="713" font-size="12" fill="#6B7280" text-anchor="middle">not in Git</text>
 <text x="950" y="262" font-size="13.5" font-weight="700" fill="#111827" text-anchor="start">External services</text>
-<text x="950" y="280" font-size="12" font-weight="400" fill="#4B5563" text-anchor="start">query text only</text>
+<text x="950" y="280" font-size="12" font-weight="400" fill="#4B5563" text-anchor="start">local documents are never sent</text>
 <rect x="950" y="292" width="230" height="56" rx="10" fill="#FDEDEC" stroke="#D0504A" stroke-width="1.6"/>
 <text x="962" y="316" font-size="14" font-weight="700" fill="#111827">Brave Search API</text>
 <text x="962" y="338" font-size="12" fill="#6B7280">when API key is set</text>
 <rect x="950" y="352" width="230" height="56" rx="10" fill="#FDEDEC" stroke="#D0504A" stroke-width="1.6"/>
 <text x="962" y="376" font-size="14" font-weight="700" fill="#111827">Wikipedia (ja)</text>
 <text x="962" y="398" font-size="12" fill="#6B7280">HTTP API without key</text>
+<rect x="950" y="412" width="230" height="56" rx="10" fill="#FDEDEC" stroke="#D0504A" stroke-width="1.6"/>
+<text x="962" y="436" font-size="14" font-weight="700" fill="#111827">Public Web pages</text>
+<text x="962" y="458" font-size="12" fill="#6B7280">text of pages Brave found</text>
 <rect x="950" y="640" width="230" height="56" rx="10" fill="#FDEDEC" stroke="#D0504A" stroke-width="1.6"/>
 <text x="962" y="664" font-size="14" font-weight="700" fill="#111827">Hugging Face</text>
 <text x="962" y="686" font-size="12" fill="#6B7280">model download</text>
@@ -123,6 +126,9 @@
 <path d="M788.0,584 L788.0,646" fill="none" stroke="#4B5563" stroke-width="1.6" marker-end="url(#a)"/>
 <path d="M906,320 L948,320" fill="none" stroke="#4B5563" stroke-width="1.6" marker-end="url(#a)"/>
 <path d="M906,366 L948,366" fill="none" stroke="#4B5563" stroke-width="1.6" marker-end="url(#a)"/>
+<path d="M880,376 L880,440 L948,440" fill="none" stroke="#4B5563" stroke-width="1.6" marker-end="url(#a)"/>
+<path d="M360,648 L360,630 L535.0,630 L535.0,586" fill="none" stroke="#4B5563" stroke-width="1.6" marker-end="url(#a)"/>
+<text x="408" y="625" font-size="11.5" fill="#1F2937" text-anchor="start" font-weight="600">ollama-register</text>
 <path d="M275.0,726 L275.0,748 L1065,748 L1065,698" fill="none" stroke="#4B5563" stroke-width="1.6" stroke-dasharray="6 4" marker-end="url(#a)"/>
 <text x="1075" y="728" font-size="11.5" fill="#1F2937" text-anchor="start" font-weight="600">first run only</text>
 <text x="28" y="794" font-size="12" font-weight="400" fill="#6B7280" text-anchor="start">Solid arrow: call  ·  Dashed arrow: download on first run  ·  Details of each part: SPEC.md §1</text>

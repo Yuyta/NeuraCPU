@@ -37,8 +37,9 @@ NeuraCPU は、**GPU を使わず CPU だけで動くローカル AI アシス�
 | 資料の探索・抽出 | `neuracpu/document_sources.py` | 対象ファイルの探索、PDF/Office/HTML などからの文字の抽出、登録した資料の保存 |
 | コードの分割 | `neuracpu/code_index.py` | Python は AST、他の言語は宣言で関数・クラス単位に分割し、参照する識別子を記録 |
 | reranker（任意） | `neuracpu/cpu_reranker.py` | ONNX の Cross-Encoder（BGE reranker v2 m3）で上位候補を採点 |
-| Web 検索 | `neuracpu/web_search.py` | Brave Search API と、公開 HTTPS ページの本文取得 |
+| Web 検索 | `neuracpu/web_search.py` | Brave Search API と、公開 HTTPS ページの本文取得（Wikipedia は検索サーバーだけが使い、`search_server.py` にある） |
 | 検索サーバー | `neuracpu/search_server.py`（起動は `python -m neuracpu serve`） | 他のアプリ向けに検索だけを HTTP で提供（LLM は使わない） |
+| Ollama への登録 | `neuracpu/ollama_register.py`（起動は `python -m neuracpu ollama-register`） | モデル一覧の GGUF を、手元の Ollama に登録する（[4.3](#ollama-への登録python--m-neuracpu-ollama-register)） |
 | モデル管理 | `neuracpu/model_manager.py` | モデルの一覧（組み込み＋`models/catalog.json`）と、無い時の Hugging Face からの取得 |
 | BitNet（任意） | `neuracpu/bitnet_server.py` | BitNet.cpp の CPU サーバーを起動し、同じ形で呼ぶ（`llm/bitnet_backend.py` から使う） |
 | プロジェクト解析 | `neuracpu/project_analyzer.py` | `--project` のファイル構成ツリー |
@@ -51,6 +52,7 @@ NeuraCPU は、**GPU を使わず CPU だけで動くローカル AI アシス�
 NeuraCPU/
 ├── README.md               使い始めの手順
 ├── SPEC.md                 この仕様書
+├── INTEGRATION_PLAN.md     PiCar-X との境界を整理する計画と進捗
 ├── assets/                 仕様書の図（scripts/make_diagrams.py で作り直せる）
 ├── main.py                 対話 CLI の起動口
 ├── cli.py                  互換の起動口（main.py と同じ）
@@ -64,6 +66,9 @@ NeuraCPU/
 │   ├── bench_speed.py        生成速度を Ollama と比較
 │   ├── bench_qa.py           検索付き回答の正確さを比較（qa_data.py の質問を使う）
 │   ├── qa_data.py
+│   ├── bench_search_profile.py  検索の設定と埋め込みモデルの比較（search_qa.jsonl の質問を使う）
+│   ├── search_qa.jsonl
+│   ├── bench_answer_checks.py   答えの検査の比較
 │   ├── download_models.py    モデルを先に取得
 │   └── make_diagrams.py
 ├── experiments/            初期の試作（CLI からは使わない。参考として残す）

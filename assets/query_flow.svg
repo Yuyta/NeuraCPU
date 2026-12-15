@@ -53,29 +53,30 @@
 <text x="1030" y="215" font-size="12" fill="#6B7280">履歴は 8 件まで</text>
 <path d="M1006,178 L1017,178" fill="none" stroke="#4B5563" stroke-width="1.6" marker-end="url(#a)"/>
 <text x="28" y="292" font-size="15" font-weight="700" fill="#111827" text-anchor="start">B. 索引づくり（起動時・/reindex・ファイル変更の検知時。変わったチャンクだけ埋め込みを計算し直す）</text>
-<rect x="28" y="306" width="268" height="112" rx="10" fill="#F2F3F5" stroke="#8A919C" stroke-width="1.6"/>
+<rect x="28" y="306" width="268" height="120" rx="10" fill="#F2F3F5" stroke="#8A919C" stroke-width="1.6"/>
 <text x="40" y="330" font-size="13.5" font-weight="700" fill="#111827">探す discover_files</text>
 <text x="40" y="352" font-size="12" fill="#374151">対応拡張子・2 MiB 以下</text>
 <text x="40" y="371" font-size="12" fill="#6B7280">.git / .venv / models / 隠しフォルダ</text>
 <text x="40" y="390" font-size="12" fill="#6B7280">.env・鍵・lock ファイルは除外</text>
-<rect x="318" y="306" width="268" height="112" rx="10" fill="#F2F3F5" stroke="#8A919C" stroke-width="1.6"/>
+<rect x="318" y="306" width="268" height="120" rx="10" fill="#F2F3F5" stroke="#8A919C" stroke-width="1.6"/>
 <text x="330" y="330" font-size="13.5" font-weight="700" fill="#111827">取り出す extract_file</text>
 <text x="330" y="352" font-size="12" fill="#374151">PDF・DOCX・XLSX・PPTX</text>
 <text x="330" y="371" font-size="12" fill="#374151">HTML・CSV/TSV・テキスト</text>
 <text x="330" y="390" font-size="12" fill="#6B7280">ページ / シート / 行の位置を残す</text>
-<path d="M297,362 L317,362" fill="none" stroke="#4B5563" stroke-width="1.6" marker-end="url(#a)"/>
-<rect x="608" y="306" width="268" height="112" rx="10" fill="#F2F3F5" stroke="#8A919C" stroke-width="1.6"/>
+<path d="M297,366 L317,366" fill="none" stroke="#4B5563" stroke-width="1.6" marker-end="url(#a)"/>
+<rect x="608" y="306" width="268" height="120" rx="10" fill="#F2F3F5" stroke="#8A919C" stroke-width="1.6"/>
 <text x="620" y="330" font-size="13.5" font-weight="700" fill="#111827">分ける</text>
-<text x="620" y="352" font-size="12" fill="#374151">文書: 700 字・重なり 100</text>
-<text x="620" y="371" font-size="12" fill="#374151">コード: 関数・クラス単位</text>
-<text x="620" y="390" font-size="12" fill="#6B7280">（Python は AST、他は宣言）</text>
-<path d="M587,362 L607,362" fill="none" stroke="#4B5563" stroke-width="1.6" marker-end="url(#a)"/>
-<rect x="898" y="306" width="268" height="112" rx="10" fill="#FFF5E3" stroke="#D4911A" stroke-width="1.6"/>
+<text x="620" y="352" font-size="12" fill="#374151">文書: CLI は 700 字・重なり 100</text>
+<text x="620" y="371" font-size="12" fill="#374151">検索サーバーは 250 字・重なり 60</text>
+<text x="620" y="390" font-size="12" fill="#374151">コード: 関数・クラス単位</text>
+<text x="620" y="409" font-size="12" fill="#6B7280">（Python は AST、他は宣言）</text>
+<path d="M587,366 L607,366" fill="none" stroke="#4B5563" stroke-width="1.6" marker-end="url(#a)"/>
+<rect x="898" y="306" width="268" height="120" rx="10" fill="#FFF5E3" stroke="#D4911A" stroke-width="1.6"/>
 <text x="910" y="330" font-size="13.5" font-weight="700" fill="#111827">ベクトル化 BGE-M3</text>
 <text x="910" y="352" font-size="12" fill="#374151">チャンク内容の SHA-256 と</text>
 <text x="910" y="371" font-size="12" fill="#374151">モデルの同一性で再利用</text>
 <text x="910" y="390" font-size="12" fill="#6B7280">→ *.npz に保存（Git 管理外）</text>
-<path d="M877,362 L897,362" fill="none" stroke="#4B5563" stroke-width="1.6" marker-end="url(#a)"/>
+<path d="M877,366 L897,366" fill="none" stroke="#4B5563" stroke-width="1.6" marker-end="url(#a)"/>
 <text x="28" y="466" font-size="15" font-weight="700" fill="#111827" text-anchor="start">C. ローカル検索（LocalRAGEngine.search）</text>
 <rect x="28" y="560" width="140" height="116" rx="10" fill="#EAF2FF" stroke="#3D7BD9" stroke-width="1.6"/>
 <text x="40" y="584" font-size="14" font-weight="700" fill="#111827">質問</text>
