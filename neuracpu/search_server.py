@@ -507,6 +507,9 @@ class Service:
         if self.sources:
             self.rag.index_roots(self.sources)
         self.index_seconds = time.perf_counter() - started
+        # /health に答える前にモデルを読み込む。CPU が混んでいる時、最初の検索だけが使う側の
+        # 待ち時間を超えることがあった（PiCar-X の実機、2026-12-13）
+        self.rag.warm_up()
         self.web = Brave() if os.environ.get("BRAVE_SEARCH_API_KEY") else Wikipedia()
 
     def search_local(self, query: str, max_chars: int, top_k: int) -> List[Dict]:
