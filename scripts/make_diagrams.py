@@ -105,8 +105,8 @@ class SVG:
 # 層ごとのシステム構成図。説明は短い英語にし、細かい役割は SPEC.md の表に任せる。
 # 登録簿（コマンド・タスク・バックエンド・モデル）は札を並べた箱で描き、点線の「+」札で足せる場所を示す。
 s = SVG(1200, 830, "NeuraCPU architecture",
-        "Everything inside the frame runs on the local CPU. Only search queries and "
-        "first-run model downloads leave the machine.")
+        "Everything inside the frame runs on the local CPU. Going out: search queries, fetching the Web pages "
+        "they find, and first-run model downloads.")
 X1, W1 = 150, 250  # 会話の列（登録簿の札が入るよう広め）
 X2, W2 = 420, 230  # 検索の列
 X3, W3 = 670, 236
@@ -147,7 +147,7 @@ s.box(X1, 404, W1, BH, "orch", "Session · toolkit", ["session.py: generate · h
 s.parts.append(f'<rect x="{X2 - 8}" y="296" width="{X3 + W3 - X2 + 16}" height="88" rx="12" fill="none" '
                'stroke="#D4911A" stroke-width="1.2" stroke-dasharray="5 4"/>')
 s.box(X2, 304, W2, BH, "cap", "Retrieval engine", ["BM25 + dense + RRF", "~rag_engine.py"], size=12, center=True)
-s.box(X3, 304, W3, BH, "cap", "Web search", ["Brave · Wikipedia (ja)", "~web_search.py"], size=12, center=True)
+s.box(X3, 304, W3, BH, "cap", "Web search", ["Brave · web_search.py", "~Wikipedia: HTTP API only"], size=12, center=True)
 
 # inference
 s.registry(X1, 512, W1, "orch", "LLM backends", "llm/ · same ChatModel interface",
@@ -165,9 +165,10 @@ s.box(X3, 648, W3, BH, "store", "Index cache", ["*.npz vectors", "~not in Git"],
 
 # external services
 s.text(950, 262, "External services", size=13.5)
-s.text(950, 280, "query text only", size=12, weight="400", color="#4B5563")
+s.text(950, 280, "local documents are never sent", size=12, weight="400", color="#4B5563")
 s.box(950, 292, 230, 56, "ext", "Brave Search API", ["~when API key is set"], size=12)
 s.box(950, 352, 230, 56, "ext", "Wikipedia (ja)", ["~HTTP API without key"], size=12)
+s.box(950, 412, 230, 56, "ext", "Public Web pages", ["~text of pages Brave found"], size=12)
 s.box(950, 640, 230, 56, "ext", "Hugging Face", ["~model download"], size=12)
 
 # arrows
@@ -186,6 +187,8 @@ s.arrow([(MID[0], 612), (MID[0], 646)])                      # backends -> model
 s.arrow([(MID[2], 584), (MID[2], 646)])                      # embeddings -> index cache
 s.arrow([(X3 + W3, 320), (948, 320)])
 s.arrow([(X3 + W3, 366), (948, 366)])
+s.arrow([(X3 + W3 - 26, 376), (X3 + W3 - 26, 440), (948, 440)])
+s.arrow([(X1 + W1 - 40, 648), (X1 + W1 - 40, 630), (MID[1], 630), (MID[1], 586)], "ollama-register", X1 + W1 + 8, 625)
 s.arrow([(MID[0], 726), (MID[0], 748), (1065, 748), (1065, 698)], "first run only", 1075, 728, dashed=True)
 s.text(28, 794, "Solid arrow: call  ·  Dashed arrow: download on first run  ·  "
        "Details of each part: SPEC.md §1", size=12, weight="400", color="#6B7280")
@@ -218,15 +221,15 @@ q.text(28, 292, "B. 索引づくり（起動時・/reindex・ファイル変更�
 idx = [
     ("探す discover_files", ["対応拡張子・2 MiB 以下", "~.git / .venv / models / 隠しフォルダ", "~.env・鍵・lock ファイルは除外"]),
     ("取り出す extract_file", ["PDF・DOCX・XLSX・PPTX", "HTML・CSV/TSV・テキスト", "~ページ / シート / 行の位置を残す"]),
-    ("分ける", ["文書: 700 字・重なり 100", "コード: 関数・クラス単位", "~（Python は AST、他は宣言）"]),
+    ("分ける", ["文書: CLI は 700 字・重なり 100", "検索サーバーは 250 字・重なり 60", "コード: 関数・クラス単位", "~（Python は AST、他は宣言）"]),
     ("ベクトル化 BGE-M3", ["チャンク内容の SHA-256 と", "モデルの同一性で再利用", "~→ *.npz に保存（Git 管理外）"]),
 ]
 iw, ig = 268, 22
 for i, (title, lines) in enumerate(idx):
     x = 28 + i * (iw + ig)
-    q.box(x, 306, iw, 112, "store" if i < 3 else "cap", title, lines, size=12, title_size=13.5)
+    q.box(x, 306, iw, 120, "store" if i < 3 else "cap", title, lines, size=12, title_size=13.5)
     if i:
-        q.arrow([(x - ig + 1, 362), (x - 1, 362)])
+        q.arrow([(x - ig + 1, 366), (x - 1, 366)])
 
 q.text(28, 466, "C. ローカル検索（LocalRAGEngine.search）", size=15)
 q.box(28, 560, 140, 116, "entry", "質問", ["~日本語は 2〜3 字", "~の n-gram と", "~識別子に分解"], size=12)
