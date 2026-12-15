@@ -19,9 +19,7 @@ from .document_sources import SourceRegistry
 from .llm import add_backend_arguments, available_backends
 from .model_manager import DEFAULT_EMBEDDING_MODEL, DEFAULT_MODEL, MODEL_CATALOG
 from .paths import DOCS_DIR
-from .prompts import SYSTEM_BASE  # noqa: F401  (互換のため再公開)
 from .rag_engine import LocalRAGEngine
-from .router import evaluate_difficulty, plan_web_queries, should_search_web  # noqa: F401  (互換のため再公開)
 from .session import AssistantSession, SessionSettings, collect_roots, load_model
 from .tasks import run_request
 

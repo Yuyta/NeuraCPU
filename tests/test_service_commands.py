@@ -1,7 +1,6 @@
 """他のアプリが使う入口（python -m neuracpu serve / ollama-register）のテスト。
 
-ここで決めた引数・文言・出力の形は使う側（PiCar-X の python/src/neuracpu/launcher.py と
-ollama_model.py）との約束。変える時は使う側も合わせる。
+ここで決めた引数・文言・出力の形は、使う側のアプリとの約束（SPEC.md「4.3」）。
 """
 
 import json
@@ -18,10 +17,10 @@ from neuracpu import search_server as server
 
 
 def test_serve_puts_the_index_under_the_instance_and_settings(tmp_path):
-    args = server.parse_args(["--instance", "picarx", "--data-dir", str(tmp_path)])
+    args = server.parse_args(["--instance", "my-app", "--data-dir", str(tmp_path)])
     cache = server.index_cache_path(args)
     profile_id = server.DEFAULT_SEARCH_PROFILE.cache_id
-    assert cache == tmp_path / "search" / "picarx" / f"index.{profile_id}.npz"
+    assert cache == tmp_path / "search" / "my-app" / f"index.{profile_id}.npz"
 
 
 def test_serve_defaults_to_neuracpu_data_folder():
@@ -34,7 +33,7 @@ def test_serve_defaults_to_neuracpu_data_folder():
 def test_different_settings_get_different_index_files(tmp_path):
     profile = tmp_path / "p.toml"
     profile.write_text("chunk_chars = 400\n", encoding="utf-8")
-    base = ["--instance", "picarx", "--data-dir", str(tmp_path)]
+    base = ["--instance", "my-app", "--data-dir", str(tmp_path)]
     default = server.index_cache_path(server.parse_args(base))
     tuned = server.index_cache_path(server.parse_args([*base, "--profile", str(profile)]))
     assert default != tuned and default.parent == tuned.parent
@@ -47,7 +46,7 @@ def test_callers_cannot_name_the_index_file(tmp_path, capsys):
     assert "unrecognized arguments" in capsys.readouterr().err
 
 
-@pytest.mark.parametrize("name", ["PiCarX", "-x", "a b", "../up", "x" * 41, ""])
+@pytest.mark.parametrize("name", ["MyApp", "-x", "a b", "../up", "x" * 41, ""])
 def test_instance_names_are_safe_folder_names(name, capsys):
     with pytest.raises(SystemExit):
         server.parse_args(["--instance", name])
@@ -86,7 +85,7 @@ def test_owner_pid_is_read():
 def test_serve_without_dependencies_says_to_run_uv_sync(monkeypatch, capsys):
     monkeypatch.setattr(server, "missing_dependencies", lambda: ["numpy"])
     with pytest.raises(SystemExit) as stop:
-        server.main(["--instance", "picarx"])
+        server.main(["--instance", "my-app"])
     assert stop.value.code == 3
     err = capsys.readouterr().err
     assert server.MISSING_DEPENDENCY in err and "uv sync" in err

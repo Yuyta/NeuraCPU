@@ -2,17 +2,9 @@ import re
 
 import pytest
 
-from neuracpu.search_server import (
-    Wikipedia,
-    best_passages,
-    is_relevant,
-    join_headings,
-    keywords,
-    line_range,
-    search_terms,
-    select_evidence,
-    title_candidates,
-)
+from neuracpu.passages import best_passages, join_headings, line_range, select_evidence
+from neuracpu.search_profile import is_relevant
+from neuracpu.wikipedia import Wikipedia, content_runs, search_terms, title_candidates
 
 
 def tokens(text):
@@ -78,8 +70,8 @@ def test_is_relevant(dense, sparse, expected):
         ("Raspberry Pi 5 の最新の OS のバージョンは？", "Raspberry Pi 5 最新 OS バージョン"),
     ],
 )
-def test_keywords_for_wikipedia(query, expected):
-    assert keywords(query) == expected
+def test_content_words_for_wikipedia(query, expected):
+    assert " ".join(content_runs(query)) == expected
 
 
 def test_title_candidates_try_the_noun_phrase_then_the_longest_word():
@@ -187,7 +179,7 @@ def write_profile(tmp_path, text):
 def test_example_profile_matches_the_defaults(monkeypatch):
     from pathlib import Path
 
-    from neuracpu.search_server import DEFAULT_SEARCH_PROFILE, load_search_profile
+    from neuracpu.search_profile import DEFAULT_SEARCH_PROFILE, load_search_profile
 
     monkeypatch.delenv("NEURACPU_TABLE_CELLS", raising=False)
     example = Path(__file__).resolve().parents[1] / "docs" / "search_profile.example.toml"
@@ -196,7 +188,7 @@ def test_example_profile_matches_the_defaults(monkeypatch):
 
 
 def test_profile_fills_missing_values_with_defaults(tmp_path):
-    from neuracpu.search_server import CHUNK_OVERLAP, MIN_DENSE, load_search_profile
+    from neuracpu.search_profile import CHUNK_OVERLAP, MIN_DENSE, load_search_profile
 
     profile = load_search_profile(write_profile(tmp_path, "chunk_chars = 400\n"))
     assert profile.chunk_chars == 400
@@ -216,7 +208,7 @@ def test_profile_fills_missing_values_with_defaults(tmp_path):
     ],
 )
 def test_bad_profiles_are_refused(tmp_path, text):
-    from neuracpu.search_server import load_search_profile
+    from neuracpu.search_profile import load_search_profile
 
     with pytest.raises(ValueError):
         load_search_profile(write_profile(tmp_path, text))
@@ -225,7 +217,7 @@ def test_bad_profiles_are_refused(tmp_path, text):
 def test_different_settings_use_different_index_files(tmp_path):
     from pathlib import Path
 
-    from neuracpu.search_server import SearchProfile, profile_cache_path
+    from neuracpu.search_profile import SearchProfile, profile_cache_path
 
     base = Path("data") / "index.npz"
     a = profile_cache_path(base, SearchProfile(chunk_chars=250))
@@ -235,7 +227,7 @@ def test_different_settings_use_different_index_files(tmp_path):
 
 
 def test_relevance_uses_the_profile_thresholds():
-    from neuracpu.search_server import SearchProfile
+    from neuracpu.search_profile import SearchProfile
 
     result = {"dense_score": 0.55, "sparse_score": 12.0}
     assert is_relevant(result)
@@ -246,7 +238,8 @@ def test_health_reports_api_features_and_the_profile_in_use():
     from pathlib import Path
     from types import SimpleNamespace
 
-    from neuracpu.search_server import API_VERSION, SearchProfile, health_payload
+    from neuracpu.search_profile import SearchProfile
+    from neuracpu.search_server import API_VERSION, health_payload
 
     profile = SearchProfile(chunk_chars=400)
     service = SimpleNamespace(
@@ -258,7 +251,7 @@ def test_health_reports_api_features_and_the_profile_in_use():
     )
     health = health_payload(service)
     assert health["ok"] is True and health["api"] == API_VERSION
-    assert API_VERSION.split(".")[0] == "1"  # major を上げる時は使う側（PiCar-X）と合わせる
+    assert API_VERSION.split(".")[0] == "1"  # major を上げる時は使う側と合わせる
     assert "profile" in health["features"] and health["profile"] == profile.cache_id
     # 1.0 からある項目は残す
     assert health["chunks"] == 3 and health["sources"] == ["manual.html"]
@@ -315,7 +308,7 @@ def test_chunk_align_keeps_existing_profile_ids_and_separates_its_index(tmp_path
     import hashlib
     import json
 
-    from neuracpu.search_server import SearchProfile, load_search_profile
+    from neuracpu.search_profile import SearchProfile, load_search_profile
 
     # chunk_align を足す前の ID の作り方。既定のままなら ID（索引の名前と /health の profile）は変わらない
     plain = SearchProfile(table_cells=False)

@@ -4,8 +4,6 @@ CPU-only local assistant built on llama.cpp/llama-cpp-python. It combines local 
 
 **Full specification (Japanese, with diagrams): [SPEC.md](SPEC.md)** — how the CLI, hybrid retrieval, Web search and the HTTP search server work, every option, the HTTP contract, stored files, privacy boundaries and benchmark results.
 
-**PiCar-X integration and boundary plan: [INTEGRATION_PLAN.md](INTEGRATION_PLAN.md)** — the staged plan for separating generic search/model services from robot-specific dialogue and control.
-
 ![Architecture](assets/architecture.svg)
 
 ## Quick start (Windows / PowerShell)
@@ -105,12 +103,11 @@ uv run --project <NeuraCPU folder> --no-sync python -X utf8 -m neuracpu ollama-r
 
 | Path | Contents |
 |---|---|
-| `main.py`, `cli.py` | CLI entry points (the search server starts with `python -m neuracpu serve`) |
+| `main.py` | CLI entry point (the search server starts with `python -m neuracpu serve`) |
 | `neuracpu/` | Engine package: CLI and commands, session, router, evidence, prompts, retrieval, extraction, Web search, model catalog, search server |
 | `neuracpu/llm/` | Inference backends (`llama.cpp`, `bitnet`, `openai-compatible`) |
 | `neuracpu/tasks/` | Tasks; the default is grounded Q&A with citations (`grounded_qa`) |
 | `scripts/` | Evaluation, benchmarks, model download, diagram generation |
-| `experiments/` | Early prototypes kept for reference (not used by the CLI) |
 | `docs/` | Built-in example knowledge and the example evaluation set |
 | `tests/` | `uv run pytest` |
 | `assets/` | Diagrams used by SPEC.md |
