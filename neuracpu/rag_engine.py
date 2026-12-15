@@ -183,6 +183,21 @@ class LocalRAGEngine:
         norm = np.linalg.norm(vec)
         return vec / norm if norm > 0 else vec
 
+    def warm_up(self) -> bool:
+        """最初の検索を待たせないよう、埋め込みモデルを先に読み込む。密ベクトル検索を使わない時は何もしない。
+
+        索引が保存済みだと、モデルは最初の検索まで読み込まれない。GGUF は開いただけでは必要な分しか
+        ディスクから読まれないので、短い文の埋め込みを一度作る。失敗しても検索は語の一致だけで続けられる。
+        """
+        if self.embeddings is None:
+            return False
+        try:
+            self.get_embedding("準備")
+        except Exception as exc:
+            print(f"[RAG] 埋め込みモデルを先に読み込めません: {exc}")
+            return False
+        return True
+
     def index_roots(self, roots: Sequence[str | Path], chunk_size: int = 700,
                     chunk_overlap: int = 100, force_rebuild: bool = False,
                     chunk_align: bool = False) -> int:

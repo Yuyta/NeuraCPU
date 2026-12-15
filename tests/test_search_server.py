@@ -265,6 +265,52 @@ def test_health_reports_api_features_and_the_profile_in_use():
     assert health["web"] == "wikipedia" and health["index_seconds"] == 1.2
 
 
+def test_service_loads_the_embedder_before_it_is_ready(tmp_path, monkeypatch):
+    """索引が保存済みでも、準備ができた時にはモデルを読み込んである"""
+    import numpy as np
+
+    from neuracpu.rag_engine import LocalRAGEngine
+    from neuracpu.search_server import Service
+
+    (tmp_path / "a.md").write_text("検索サーバーのポートは 18765 です。\n", encoding="utf-8")
+    embedded = []
+    monkeypatch.setattr(
+        LocalRAGEngine,
+        "get_embedding",
+        lambda self, text: embedded.append(text) or np.ones(2, dtype=np.float32),
+    )
+    cache = tmp_path / "cache" / "index.npz"
+    Service([tmp_path / "a.md"], cache, 1)
+    embedded.clear()
+    again = Service([tmp_path / "a.md"], cache, 1)
+    assert len(again.rag.chunks) == 1 and len(embedded) == 1  # 資料は計算し直さず、読み込みの1回だけ
+
+    embedded.clear()
+    Service([], tmp_path / "empty" / "index.npz", 1)
+    assert embedded == []  # 資料がなければ（Web だけなら）モデルを読み込まない
+
+
+def test_service_starts_even_if_the_embedder_cannot_load(tmp_path, monkeypatch, capsys):
+    import numpy as np
+
+    from neuracpu.rag_engine import LocalRAGEngine
+    from neuracpu.search_server import Service
+
+    (tmp_path / "a.md").write_text("検索サーバーのポートは 18765 です。\n", encoding="utf-8")
+    cache = tmp_path / "cache" / "index.npz"
+    monkeypatch.setattr(LocalRAGEngine, "get_embedding", lambda self, text: np.ones(2, dtype=np.float32))
+    Service([tmp_path / "a.md"], cache, 1)
+
+    def broken(self, text):
+        raise RuntimeError("壊れたモデル")
+
+    monkeypatch.setattr(LocalRAGEngine, "get_embedding", broken)
+    service = Service([tmp_path / "a.md"], cache, 1)
+    assert len(service.rag.chunks) == 1
+    assert "先に読み込めません: 壊れたモデル" in capsys.readouterr().out
+    assert service.rag.search("ポート", top_k=1)  # 語の一致だけで検索できる
+
+
 def test_chunk_align_keeps_existing_profile_ids_and_separates_its_index(tmp_path):
     import hashlib
     import json
