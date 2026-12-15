@@ -82,7 +82,7 @@ uv run python main.py --backend bitnet --bitnet-root <BitNet folder> --bitnet-mo
 
 ## HTTP search server (for other apps)
 
-`python -m neuracpu serve` exposes local document search and Web search on `127.0.0.1` without loading an LLM; the calling app writes the answer. Callers only need to know where NeuraCPU is; they do not use `.venv` or `search_server.py` directly. The launch arguments, output messages and HTTP shape are a contract with callers (SPEC.md §4.3).
+`python -m neuracpu serve` exposes local document search and Web search on `127.0.0.1` without loading an LLM; the calling app writes the answer. Callers only need to know where NeuraCPU is; they do not use `.venv` or NeuraCPU's modules directly. The launch arguments, output messages and HTTP shape are a contract with callers (SPEC.md §4.3).
 
 ```powershell
 uv run --project <NeuraCPU folder> --no-sync python -X utf8 -m neuracpu serve --port 18765 --instance <caller-name> --source <docs>
@@ -98,8 +98,6 @@ Register a catalog model with Ollama under a logical name (no download; prints o
 uv run --project <NeuraCPU folder> --no-sync python -X utf8 -m neuracpu ollama-register --model qwen-3b --name neuracpu-qwen2.5-3b
 ```
 
-The older launch (`.\.venv\Scripts\python.exe search_server.py --cache-file <index.npz> ...`) still works during the migration and will be removed once callers no longer use it.
-
 - `GET /health` -> `{"ok": true, "api": "1.1", "features": ["profile", "serve"], "profile": "<id>", "chunks": 25, "sources": [...], "web": "wikipedia", "index_seconds": 3.1}`
 - `POST /search {"kind": "local" | "web", "query": "...", "max_chars": 700, "top_k": 3}` -> `{"ok": true, "provider": "local", "results": [{"title", "source", "locator", "url", "text"}], "ms": 12.3}`
 
@@ -107,7 +105,7 @@ The older launch (`.\.venv\Scripts\python.exe search_server.py --cache-file <ind
 
 | Path | Contents |
 |---|---|
-| `main.py`, `cli.py`, `search_server.py` | Entry points |
+| `main.py`, `cli.py` | CLI entry points (the search server starts with `python -m neuracpu serve`) |
 | `neuracpu/` | Engine package: CLI and commands, session, router, evidence, prompts, retrieval, extraction, Web search, model catalog, search server |
 | `neuracpu/llm/` | Inference backends (`llama.cpp`, `bitnet`, `openai-compatible`) |
 | `neuracpu/tasks/` | Tasks; the default is grounded Q&A with citations (`grounded_qa`) |

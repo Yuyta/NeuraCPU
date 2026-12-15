@@ -6,8 +6,6 @@ NeuraCPU の仮想環境で動かす（llama-cpp-python と文書の読み込み
     uv run --project <NeuraCPU の場所> --no-sync python -X utf8 -m neuracpu serve ^
         --port 18765 --instance <使う側の名前> [--profile <設定.toml>] --source <資料>
 
-    （移行期間の互換: .\\.venv\\Scripts\\python.exe search_server.py --port 18765 --source <資料>）
-
 - 索引は <NeuraCPU>/data/search/<使う側の名前>/index.<設定の ID>.npz（--data-dir で場所を変えられる）
 - 127.0.0.1 だけで待ち受ける。手元の資料の中身は外へ送らない
 - Web 検索は、BRAVE_SEARCH_API_KEY があれば Brave、なければ日本語版 Wikipedia を使う。
@@ -639,11 +637,6 @@ def parse_args(argv=None):
         help="実行データの置き場所（既定は NeuraCPU の data/）",
     )
     parser.add_argument(
-        "--cache-file",
-        default=None,
-        help="索引の場所を直接決める（移行期間の互換。指定すると --instance と --data-dir は使わない）",
-    )
-    parser.add_argument(
         "--profile",
         type=Path,
         default=None,
@@ -670,15 +663,11 @@ def parse_args(argv=None):
 
 
 def index_cache_path(args) -> Path:
-    """索引の保存先。--cache-file があれば従来どおり、なければ使う側ごと・設定ごとに分ける"""
-    profile = args.search_profile
-    if args.cache_file:
-        cache = Path(args.cache_file)
-        return profile_cache_path(cache, profile) if args.profile else cache
+    """索引の保存先。使う側ごと・設定ごとに分ける"""
     from .paths import DATA_DIR
 
     root = Path(args.data_dir) if args.data_dir else DATA_DIR
-    return profile_cache_path(root / "search" / args.instance / "index.npz", profile)
+    return profile_cache_path(root / "search" / args.instance / "index.npz", args.search_profile)
 
 
 def missing_dependencies(find_spec=None) -> List[str]:
