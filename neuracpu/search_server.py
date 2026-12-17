@@ -9,21 +9,23 @@ NeuraCPU の仮想環境で動かす（llama-cpp-python と文書の読み込み
 - 索引は <NeuraCPU>/data/search/<使う側の名前>/index.<設定の ID>.npz（--data-dir で場所を変えられる）
 - 127.0.0.1 だけで待ち受ける。手元の資料の中身は外へ送らない
 - Web 検索は、BRAVE_SEARCH_API_KEY があれば Brave、なければ日本語版 Wikipedia を使う。
-  送るのは検索語（利用者の発言から作る）だけ
+  要求の web_sources で、天気・為替・はてなブックマークも選べる。送るのは検索語（利用者の発言から作る）だけ
 - LLM は読み込まない。回答は使う側が作る
 - 下の HTTP の形と起動の引数が、使う側との約束（SPEC.md「4.3」）。互換性のない変更をしない
 
 POST /search {"kind": "local" | "web", "query": "...", "max_chars": 700}
   -> {"ok": true, "results": [{"title", "source", "locator", "url", "text"}], "provider": "..."}
-GET /health -> {"ok": true, "api": "1.1", "features": ["profile", "serve"], "profile": "<id>",
-                "chunks": 25, "web": "wikipedia"}
+POST /search {"kind": "combine", "query": "...", "max_chars": 900, "web_sources": ["wikipedia", "hatena"]}
+  -> 手元の資料と Web をまとめた results（古い順。kind・date・provider 付き）と conflicts（数の食い違い）
+POST /embed {"texts": ["...", ...]} -> {"ok": true, "embedding_id": "<id>", "vectors": [[...], ...]}
+GET /health -> {"ok": true, "api": "1.2", "features": ["profile", "serve", "heading", "rerank", "web_sources", "combine", "embed", "web_score"],
+                "profile": "<id>", "embedding_id": "<id>", "chunks": 25, "web": "wikipedia"}
 """
 
 from __future__ import annotations
 
 import argparse
 import json
-import os
 import re
 import threading
 import time
@@ -32,7 +34,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Dict, List
 
-from .passages import best_passages, line_range, select_evidence
+from .passages import best_passages, evidence_heading, line_range, select_evidence
 from .search_profile import (
     DEFAULT_SEARCH_PROFILE,
     SearchProfile,
@@ -40,37 +42,72 @@ from .search_profile import (
     load_search_profile,
     profile_cache_path,
 )
-from .wikipedia import Wikipedia
+from .synthesis import collect
+from .web_sources import default_web, requested_sources, source_names, WebSources
 
 # HTTP の約束の版。major は互換性のない変更の時だけ上げる（使う側は major が違えば使わない）。
 # 1.0: /health と /search。1.1: /health に api・features・profile を追加
-API_VERSION = "1.1"
+# 1.2: POST /embed、/health の embedding_id、手元の資料の結果の heading・heading_id、
+#      Web の検索の min_dense・dense と web_sources、プロファイルの min_rerank を追加
+API_VERSION = "1.2"
 # /health で知らせる、この NeuraCPU で使える機能。
 # profile: --profile を受け付ける。serve: python -m neuracpu serve（--instance・--data-dir）で起動できる
-FEATURES = ("profile", "serve")
+# heading: 手元の資料の結果に見出し（heading・heading_id）が付く
+# rerank: プロファイルの min_rerank を受け付ける
+# web_sources: Web の検索で web_sources を受け付ける（選べる名前は /health の web_sources）
+# combine: kind に "combine" を受け付け、手元の資料と Web をまとめて返す
+FEATURES = ("profile", "serve", "heading", "rerank", "web_sources", "combine")
+# 埋め込みモデルが使える時だけ足す機能。
+# embed: POST /embed。web_score: Web の検索で min_dense を受け付け、質問との近さ（dense）を返す
+EMBEDDING_FEATURES = ("embed", "web_score")
+# Web の記事の、質問との近さを測る範囲（題名と、本文の冒頭のこの字数）。冒頭は何の記事かの説明が多く、
+# 題名だけや、質問と語が重なる段落で測るより、関係のない記事と分かれた（SPEC.md「7.2」）
+WEB_LEAD_CHARS = 300
+# web_sources で集めた記事のうち、根拠に使う数
+WEB_ARTICLES = 2
+
+# POST /embed の上限。1文の長さは、記号や英字だけの文でも埋め込みの読む量（1024 トークン）に
+# 収まる値にする（超えた分は黙って切り捨てられ、違う意味のベクトルになるため、断る）
+EMBED_MAX_TEXTS = 64
+EMBED_MAX_CHARS = 1000
+SEARCH_MAX_BYTES = 64_000
+EMBED_MAX_BYTES = 1_000_000
 
 
-class Brave:
-    name = "brave"
+def embed_texts(request: Dict) -> List[str]:
+    """POST /embed の要求を確かめて、文の並びを返す。上限を超えた時は切り詰めずに断る"""
+    texts = request.get("texts")
+    if not isinstance(texts, list) or not texts:
+        raise ValueError("texts に1つ以上の文を並べてください")
+    if len(texts) > EMBED_MAX_TEXTS:
+        raise ValueError(f"texts は1回 {EMBED_MAX_TEXTS} 件までです（{len(texts)} 件）")
+    for index, text in enumerate(texts):
+        if not isinstance(text, str) or not text.strip():
+            raise ValueError(f"texts[{index}] が空か、文字ではありません")
+        if len(text) > EMBED_MAX_CHARS:
+            raise ValueError(f"texts[{index}] は {EMBED_MAX_CHARS} 字までです（{len(text)} 字）")
+    return texts
+
+
+class FairLock:
+    """待った順に渡す鍵。threading.Lock は順を守らず、POST /embed が1文ごとに取り直すと、
+    待っている検索が何文も追い越された"""
 
     def __init__(self):
-        from .web_search import WebSearch
+        self._turn = threading.Condition()
+        self._next_ticket = 0
+        self._serving = 0
 
-        self.web = WebSearch(max_pages=2)
+    def __enter__(self):
+        with self._turn:
+            ticket = self._next_ticket
+            self._next_ticket += 1
+            self._turn.wait_for(lambda: self._serving == ticket)
 
-    def search(self, query: str, count: int = 3) -> List[Dict]:
-        results = []
-        for item in self.web.search(query, count=count, fetch_pages=True):
-            results.append(
-                {
-                    "title": item.get("title", ""),
-                    "source": "Web",
-                    "locator": item.get("published") or "",
-                    "url": item.get("url", ""),
-                    "text": item.get("text") or item.get("description", ""),
-                }
-            )
-        return results
+    def __exit__(self, *_):
+        with self._turn:
+            self._serving += 1
+            self._turn.notify_all()
 
 
 CELL_SEPARATOR = " ｜ "
@@ -127,7 +164,7 @@ class Service:
                                   chunk_size=profile.chunk_chars,
                                   chunk_overlap=profile.chunk_overlap,
                                   chunk_align=profile.chunk_align)
-        self.lock = threading.Lock()
+        self.lock = FairLock()
         started = time.perf_counter()
         if self.sources:
             self.rag.index_roots(self.sources)
@@ -135,16 +172,45 @@ class Service:
         # /health に答える前にモデルを読み込む。CPU が混んでいる時、最初の検索だけが使う側の
         # 待ち時間を超えることがあった（2026-12-13）
         self.rag.warm_up()
-        self.web = Brave() if os.environ.get("BRAVE_SEARCH_API_KEY") else Wikipedia()
+        self.reranker = self._load_reranker(threads) if profile.min_rerank is not None else None
+        self.web = default_web()
+        self.web_sources = WebSources(self.web)
+
+    @staticmethod
+    def _load_reranker(threads: int):
+        """準備完了の前に reranker を読み込む（なければ取得する）。失敗しても検索は今までの判定で続ける"""
+        from .cpu_reranker import CPUCrossEncoder
+        from .paths import MODELS_DIR
+
+        try:
+            reranker = CPUCrossEncoder(MODELS_DIR / "reranker", threads=threads)
+            reranker.score("準備", ["準備"])
+            return reranker
+        except Exception as error:
+            print(f"[neuracpu] reranker を使えないため、類似度で判定します: {error}", flush=True)
+            return None
+
+    def _has_answer(self, query: str, results: List[Dict]) -> bool:
+        """見つかった箇所に答えがありそうか。reranker を使う時は、各箇所に点数（rerank）も付ける"""
+        if self.reranker is not None:
+            try:
+                scores = self.reranker.score(query, [result["text"] for result in results])
+            except Exception as error:
+                print(f"[neuracpu] reranker の採点に失敗したので、類似度で判定します: {error}", flush=True)
+            else:
+                for result, score in zip(results, scores):
+                    result["rerank_score"] = score
+                return max(scores) >= self.profile.min_rerank
+        return is_relevant(results[0], self.profile)
 
     def search_local(self, query: str, max_chars: int, top_k: int) -> List[Dict]:
         with self.lock:
             if self.sources:
                 self.rag.refresh_if_changed(self.sources, interval_seconds=30)
             results = self.rag.search(query, top_k=top_k, candidate_k=40)
-        # 一番よく合う箇所でも弱ければ、資料には答えがないとみなす（Agent は Web を調べる）
-        if results and not is_relevant(results[0], self.profile):
-            return []
+            # 一番よく合う箇所でも弱ければ、資料には答えがないとみなす（Agent は Web を調べる）
+            if results and not self._has_answer(query, results):
+                return []
         picked = select_evidence(self.tokens, query, [r["text"] for r in results], max_chars)
         items = []
         for rank, text in picked:
@@ -159,12 +225,75 @@ class Service:
                     "score": round(float(result.get("score", 0.0)), 4),
                     "sparse": round(float(result.get("sparse_score", 0.0)), 3),
                     "dense": round(float(result.get("dense_score", 0.0)), 3),
+                    **evidence_heading(self.tokens, query, result, text),
                 }
             )
+            if "rerank_score" in result:
+                items[-1]["rerank"] = round(float(result["rerank_score"]), 3)
         return items
 
-    def search_web(self, query: str, max_chars: int) -> List[Dict]:
+    def embed(self, texts: List[str]) -> Dict:
+        """文ごとの埋め込み（長さ1に正規化。内積がコサイン類似度になる）。
+
+        鍵は1文ごとに取り、まとめて頼まれている間も検索が待つのは1文の計算だけにする
+        """
+        vectors = [[round(float(value), 6) for value in self._embedding(text)] for text in texts]
+        return {"embedding_id": self.rag.embedding_id, "dimensions": len(vectors[0]), "vectors": vectors}
+
+    def _embedding(self, text: str):
+        with self.lock:
+            # モデルがなければここで断る（要求の中でモデルを取得しない）
+            if not self.rag.embedding_id:
+                raise RuntimeError("埋め込みモデルが使えません")
+            return self.rag.get_embedding(text)
+
+    def _near_results(self, query: str, results: List[Dict], min_dense: float) -> List[Dict]:
+        """Web の結果に質問との近さ（dense）を付け、min_dense より遠い記事を外す"""
+        if not results:
+            return []
+        wanted = self._embedding(self.rag.query_prefix() + query)
+        scored = []
+        for result in results:
+            lead = f"{result['title']}\n{result['text'][:WEB_LEAD_CHARS]}"
+            dense = round(float(wanted @ self._embedding(lead)), 3)
+            if dense >= min_dense:
+                scored.append({**result, "dense": dense})
+        return scored
+
+    def search_web(self, query: str, max_chars: int, min_dense: float | None = None) -> List[Dict]:
+        """min_dense を渡した時だけ、質問との近さを測って遠い記事を外す（測る分だけ時間がかかるため）"""
         results = self.web.search(query)
+        if min_dense is not None:
+            results = self._near_results(query, results, min_dense)
+        return self._excerpts(query, results, max_chars)
+
+    def search_web_sources(
+        self, query: str, max_chars: int, names: List[str], min_dense: float | None = None
+    ) -> Dict:
+        """選ばれた検索先を調べる。記事は、どの検索先のものでも質問に近い順に選ぶ"""
+        results, skipped, exact = self.web_sources.ask(query, names)
+        if exact:
+            # 短く作った答えなので、行を選ばずにそのまま渡す
+            return {"results": [{**r, "text": r["text"][:max_chars]} for r in results], "skipped": skipped}
+        if self.rag.embedding_id:
+            results = self._near_results(query, results, -1.0 if min_dense is None else min_dense)
+            results.sort(key=lambda result: -result["dense"])
+        elif min_dense is not None:
+            raise RuntimeError("埋め込みモデルが使えません")
+        picked = self.web_sources.read_all(results[:WEB_ARTICLES])
+        return {"results": self._excerpts(query, picked, max_chars), "skipped": skipped}
+
+    def search_combined(self, query: str, max_chars: int, names: List[str]) -> Dict:
+        """手元の資料と Web をまとめて調べる。資料どうしのつながりと、数の食い違いも調べる"""
+        if self.sources:
+            with self.lock:
+                self.rag.refresh_if_changed(self.sources, interval_seconds=30)
+        found = collect(query, self.rag, web=self.web_sources, web_names=names, max_chars=max_chars,
+                        profile=self.profile, lock=self.lock)
+        return {"results": found["sources"], "conflicts": found["conflicts"], "skipped": found["skipped"]}
+
+    def _excerpts(self, query: str, results: List[Dict], max_chars: int) -> List[Dict]:
+        """各記事から質問に合う段落を抜き出し、全部で max_chars に収める"""
         items, budget = [], max_chars
         for result in results:
             if budget < 120:
@@ -178,15 +307,20 @@ class Service:
 
 def health_payload(service) -> Dict:
     """GET /health の応答。項目は足すだけにし、消したり意味を変えたりしない"""
+    embedding_id = service.rag.embedding_id
     return {
         "ok": True,
         "api": API_VERSION,
-        "features": list(FEATURES),
+        "features": list(FEATURES + (EMBEDDING_FEATURES if embedding_id else ())),
         # 実際に使っている検索設定の ID（索引キャッシュの名前と同じ）。同じ値なら同じ設定
         "profile": service.profile.cache_id,
+        # 埋め込みを作るモデルの ID。変わったら、使う側が保存した埋め込みは作り直す。使えなければ空
+        "embedding_id": embedding_id,
         "chunks": len(service.rag.chunks),
         "sources": [p.name for p in service.sources],
         "web": service.web.name,
+        # Web の検索の web_sources で選べる名前
+        "web_sources": source_names(),
         "index_seconds": round(service.index_seconds, 1),
     }
 
@@ -209,17 +343,60 @@ def make_handler(service: Service):
                 return self._send(404, {"ok": False})
             self._send(200, health_payload(service))
 
+        def _read_json(self, max_bytes: int):
+            length = min(int(self.headers.get("Content-Length", "0")), max_bytes)
+            return json.loads(self.rfile.read(length).decode("utf-8"))
+
         def do_POST(self):
-            if self.path != "/search":
-                return self._send(404, {"ok": False})
+            if self.path == "/search":
+                return self._search()
+            if self.path == "/embed":
+                return self._embed()
+            self._send(404, {"ok": False})
+
+        def _embed(self):
             try:
-                length = min(int(self.headers.get("Content-Length", "0")), 64_000)
-                request = json.loads(self.rfile.read(length).decode("utf-8"))
+                length = int(self.headers.get("Content-Length", "0"))
+                if length > EMBED_MAX_BYTES:
+                    raise ValueError(f"要求は {EMBED_MAX_BYTES} バイトまでです（{length} バイト）")
+                request = self._read_json(EMBED_MAX_BYTES)
+                if not isinstance(request, dict):
+                    raise ValueError('要求は {"texts": [...]} の形にしてください')
+                texts = embed_texts(request)
+                started = time.perf_counter()
+                payload = service.embed(texts)
+                ms = round((time.perf_counter() - started) * 1000, 1)
+                self._send(200, {"ok": True, **payload, "ms": ms})
+            except Exception as error:  # /search と同じく、失敗の理由を返す
+                self._send(200, {"ok": False, "error": f"{type(error).__name__}: {error}"})
+
+        def _search(self):
+            try:
+                request = self._read_json(SEARCH_MAX_BYTES)
                 query = str(request.get("query", "")).strip()[:500]
                 max_chars = max(200, min(4000, int(request.get("max_chars", 700))))
                 started = time.perf_counter()
-                if request.get("kind") == "web":
-                    results, provider = service.search_web(query, max_chars), service.web.name
+                extra = {}
+                if request.get("kind") == "combine":
+                    names = request.get("web_sources")
+                    if names is None:
+                        names = [service.web.name]
+                    elif names != []:  # 空の並びは、手元の資料だけを合わせる
+                        names = requested_sources(names)
+                    extra = service.search_combined(query, max_chars, names)
+                    results = extra.pop("results")
+                    provider = "+".join(dict.fromkeys(result["provider"] for result in results))
+                elif request.get("kind") == "web":
+                    min_dense = request.get("min_dense")
+                    min_dense = None if min_dense is None else float(min_dense)
+                    if request.get("web_sources") is not None:
+                        names = requested_sources(request["web_sources"])
+                        extra = service.search_web_sources(query, max_chars, names, min_dense)
+                        results = extra.pop("results")
+                        provider = "+".join(dict.fromkeys(result["provider"] for result in results))
+                    else:
+                        results = service.search_web(query, max_chars, min_dense)
+                        provider = service.web.name
                 else:
                     top_k = max(1, min(8, int(request.get("top_k", 3))))
                     results, provider = service.search_local(query, max_chars, top_k), "local"
@@ -229,6 +406,7 @@ def make_handler(service: Service):
                         "ok": True,
                         "provider": provider,
                         "results": results,
+                        **extra,
                         "ms": round((time.perf_counter() - started) * 1000, 1),
                     },
                 )
@@ -243,6 +421,8 @@ INSTANCE_NAME = re.compile(r"^[a-z0-9][a-z0-9_-]{0,39}$")
 # 依存が入っていない時に出す文言。使う側はこの文言で「uv sync してください」と案内できる
 MISSING_DEPENDENCY = "NeuraCPU の依存が入っていません"
 REQUIRED_MODULES = ("numpy", "llama_cpp", "psutil")
+# プロファイルに min_rerank がある時だけ要る（uv sync --extra rerank）
+RERANK_MODULES = ("onnxruntime", "tokenizers")
 OWNER_CHECK_SEC = 2.0
 
 
@@ -298,12 +478,12 @@ def index_cache_path(args) -> Path:
     return profile_cache_path(root / "search" / args.instance / "index.npz", args.search_profile)
 
 
-def missing_dependencies(find_spec=None) -> List[str]:
+def missing_dependencies(find_spec=None, modules=REQUIRED_MODULES) -> List[str]:
     """検索サーバーに要る、入っていないモジュール（重い読み込みはしない）"""
     import importlib.util
 
     find_spec = find_spec or importlib.util.find_spec
-    return [name for name in REQUIRED_MODULES if find_spec(name) is None]
+    return [name for name in modules if find_spec(name) is None]
 
 
 def watch_owner(owner_pid: int, stop, interval: float = OWNER_CHECK_SEC, alive=None) -> threading.Thread:
@@ -342,16 +522,20 @@ def main(argv=None):
 
     use_utf8_output()
     args = parse_args(argv)
-    missing = missing_dependencies()
-    if missing:
-        print(
-            f"[neuracpu] error: {MISSING_DEPENDENCY}（{', '.join(missing)}）。"
-            "NeuraCPU のフォルダで uv sync を実行してください",
-            file=sys.stderr,
-            flush=True,
-        )
-        raise SystemExit(3)
     profile = args.search_profile
+    needed = [(REQUIRED_MODULES, "uv sync")]
+    if profile.min_rerank is not None:
+        needed.append((RERANK_MODULES, "uv sync --extra rerank"))
+    for modules, command in needed:
+        missing = missing_dependencies(modules=modules)
+        if missing:
+            print(
+                f"[neuracpu] error: {MISSING_DEPENDENCY}（{', '.join(missing)}）。"
+                f"NeuraCPU のフォルダで {command} を実行してください",
+                file=sys.stderr,
+                flush=True,
+            )
+            raise SystemExit(3)
     cache = index_cache_path(args)
     cache.parent.mkdir(parents=True, exist_ok=True)
     service = Service([Path(s) for s in args.source], cache, args.threads, profile)

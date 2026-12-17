@@ -93,6 +93,28 @@ def select_evidence(tokens_of, query: str, texts: List[str], max_chars: int) -> 
     return picked
 
 
+def evidence_heading(tokens_of, query: str, result: Dict, evidence: str) -> Dict[str, str]:
+    """抜き出した文 evidence がどの見出しの下にあるか。{"heading": 見出し, "heading_id": HTML の id} を返す。
+
+    1つの箇所が複数の節にまたがる時は、抜き出した文が質問と一番よく重なる節を選ぶ。箇所の先頭の
+    見出しにすると、前の節の終わりが少し入っただけで違う節になった（2つの資料の69件で、正しい節は
+    先頭の見出しで30件、この方法で69件。2026-12-16）。見出しが分からなければ空の文字を返す
+    """
+    text, headings = result.get("text", ""), result.get("headings") or []
+    query_tokens = set(tokens_of(query))
+    kept_text = "".join(evidence.split())
+    best, best_key = None, None
+    for index, heading in enumerate(headings):
+        end = headings[index + 1].offset if index + 1 < len(headings) else len(text)
+        lines = [p.strip() for p in re.split(r"\n+|(?<=。)", text[heading.offset : end])]
+        kept = [p for p in lines if len(p) >= 2 and "".join(HEADING.sub("", p).split()) in kept_text]
+        overlap = len(query_tokens.intersection(tokens_of("\n".join([heading.title, *kept])))) if kept else 0
+        key = (overlap, sum(len(p) for p in kept))
+        if best_key is None or key > best_key:
+            best, best_key = heading, key
+    return {"heading": best.title if best else "", "heading_id": best.anchor if best else ""}
+
+
 def line_range(result: Dict) -> str:
     """NeuraCPU の位置 "manual.html:181-204" を "181-204行" にする（出典の名前と重ねない）"""
     locator = str(result.get("locator", ""))

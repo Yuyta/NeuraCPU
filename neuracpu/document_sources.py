@@ -9,7 +9,7 @@ import os
 import re
 from html.parser import HTMLParser
 from pathlib import Path
-from typing import Dict, Iterable, List, Optional, Sequence
+from typing import Dict, Iterable, List, NamedTuple, Optional, Sequence, Tuple
 
 from .paths import DOCS_DIR
 
@@ -88,27 +88,69 @@ class SourceRegistry:
                                                ensure_ascii=False, indent=2), encoding="utf-8")
 
 
+class Heading(NamedTuple):
+    """資料の見出し。offset は extract_document が返す本文の中の位置（文字数）"""
+    offset: int
+    title: str
+    anchor: str = ""  # HTML の id。なければ空
+
+
+HTML_HEADINGS = {"h1", "h2", "h3", "h4", "h5", "h6"}
+# 見出しを包む要素。見出しに id がなければ、包む要素の id をその見出しの id とみなす
+HTML_CONTAINERS = {"section", "article", "main", "div", "details"}
+
+
 class _TextHTMLParser(HTMLParser):
     def __init__(self):
         super().__init__(convert_charrefs=True)
         self.parts: List[str] = []
         self.skip_depth = 0
+        # 見出しの記録。parts（本文）には影響しない
+        self.headings: List[Dict] = []  # {"part": parts の中の位置, "title": [文字], "anchor": id}
+        self._heading_tag = ""
+        self._containers: List[str] = []  # 開いている要素の id。見出しに使ったら空にする
 
     def handle_starttag(self, tag, attrs):
         if tag.lower() in {"script", "style", "noscript", "svg"}:
             self.skip_depth += 1
         elif tag.lower() in {"p", "div", "br", "li", "tr", "h1", "h2", "h3", "section"}:
             self.parts.append("\n")
+        if not self.skip_depth:
+            self._note_heading_start(tag.lower(), dict(attrs))
 
     def handle_endtag(self, tag):
         if tag.lower() in {"script", "style", "noscript", "svg"} and self.skip_depth:
             self.skip_depth -= 1
         elif tag.lower() in {"p", "div", "li", "tr", "h1", "h2", "h3", "section"}:
             self.parts.append("\n")
+        if not self.skip_depth:
+            if tag.lower() == self._heading_tag:
+                self._heading_tag = ""
+            elif tag.lower() in HTML_CONTAINERS and self._containers:
+                self._containers.pop()
 
     def handle_data(self, data):
         if not self.skip_depth:
             self.parts.append(data)
+            if self._heading_tag:
+                self.headings[-1]["title"].append(data)
+
+    def _note_heading_start(self, tag: str, attrs: Dict[str, Optional[str]]):
+        anchor = attrs.get("id") or ""
+        if tag in HTML_CONTAINERS:
+            self._containers.append(anchor)
+        elif tag in HTML_HEADINGS:
+            if not anchor:
+                # 一番内側の、まだ見出しに使っていない id
+                for depth in range(len(self._containers) - 1, -1, -1):
+                    if self._containers[depth]:
+                        anchor, self._containers[depth] = self._containers[depth], ""
+                        break
+            self.headings.append({"part": len(self.parts), "title": [], "anchor": anchor})
+            self._heading_tag = tag
+        elif self._heading_tag and not self.headings[-1]["anchor"]:
+            # <h2><a id="..."></a>見出し</h2> の形
+            self.headings[-1]["anchor"] = anchor or (attrs.get("name") or "" if tag == "a" else "")
 
 
 def clean_text(text: str) -> str:
@@ -117,6 +159,65 @@ def clean_text(text: str) -> str:
     text = re.sub(r" *\n *", "\n", text)
     text = re.sub(r"\n{3,}", "\n\n", text)
     return text.strip()
+
+
+def _html_headings(parser: _TextHTMLParser, text: str) -> List[Heading]:
+    """読み取り器が記録した見出しの位置を、clean_text の後の本文 text の中の位置にする。
+
+    clean_text は空白と改行だけを変えるので、見出しより前の空白以外の文字の数は変わらない
+    """
+    found = []
+    counted, seen = 0, 0
+    runs = re.finditer(r"\S+", text)
+    run, run_start = next(runs, None), 0
+    for item in parser.headings:
+        title = " ".join("".join(item["title"]).split())
+        if not title:
+            continue
+        before = "".join(parser.parts[counted:item["part"]]).replace("\x00", " ")
+        seen += len("".join(before.split()))
+        counted = item["part"]
+        while run and run_start + len(run.group()) <= seen:
+            run_start += len(run.group())
+            run = next(runs, None)
+        if run is None:
+            break
+        found.append(Heading(run.start() + seen - run_start, title, item["anchor"]))
+    return found
+
+
+MARKDOWN_HEADING = re.compile(r"^#{1,6}\s+(.+?)(?:\s+#+)?\s*$")
+MARKDOWN_FENCE = re.compile(r"^(`{3,}|~{3,})(.*)$")
+
+
+def _markdown_headings(text: str) -> List[Heading]:
+    """Markdown の # の見出し。コードブロックの中の # （コメント）は見出しにしない"""
+    found, offset, fence = [], 0, ""
+    for line in text.split("\n"):
+        mark = MARKDOWN_FENCE.match(line)
+        if fence:
+            if mark and mark.group(1).startswith(fence) and not mark.group(2).strip():
+                fence = ""
+        elif mark:
+            fence = mark.group(1)
+        else:
+            heading = MARKDOWN_HEADING.match(line)
+            if heading:
+                found.append(Heading(offset, heading.group(1)))
+        offset += len(line) + 1
+    return found
+
+
+def extract_document(path: Path) -> Tuple[str, List[Heading]]:
+    """資料の本文（extract_file と同じ）と見出し。見出しが分かるのは Markdown と HTML だけ"""
+    suffix = path.suffix.lower()
+    if suffix in {".html", ".htm"}:
+        parser = _TextHTMLParser()
+        parser.feed(path.read_text(encoding="utf-8", errors="replace"))
+        text = clean_text("".join(parser.parts))
+        return text, _html_headings(parser, text)
+    text = extract_file(path)
+    return text, _markdown_headings(text) if suffix == ".md" else []
 
 
 def extract_file(path: Path) -> str:

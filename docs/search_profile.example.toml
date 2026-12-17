@@ -14,3 +14,8 @@ strong_dense = 0.62
 # evaluating the effect on the target document collection. When omitted,
 # NEURACPU_TABLE_CELLS remains the compatibility fallback.
 table_cells = false
+
+# Optional: let the CPU reranker decide whether the documents contain an answer, instead of
+# the three thresholds above. Needs `uv sync --extra rerank` (about 571 MB download on first
+# use, about 840 MB of RAM and 0.8 s per search). Off unless a value is set.
+# min_rerank = -3.0

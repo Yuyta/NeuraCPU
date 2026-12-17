@@ -15,7 +15,9 @@ from .http_stream import require_loopback, stream_chat_completions
 
 DEFAULT_SERVER_URL = "http://127.0.0.1:8080/v1"
 _PASS_THROUGH = ("messages", "max_tokens", "temperature", "top_p", "top_k", "min_p", "stop", "seed",
-                 "frequency_penalty", "presence_penalty", "repeat_penalty")
+                 "frequency_penalty", "presence_penalty", "repeat_penalty",
+                 # 答えの前に長い思考を書くモデルで、思考を切る値（モデル一覧の generation に書く）
+                 "reasoning_effort")
 
 
 class OpenAICompatibleClient:

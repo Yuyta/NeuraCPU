@@ -83,7 +83,7 @@ def test_owner_pid_is_read():
 
 
 def test_serve_without_dependencies_says_to_run_uv_sync(monkeypatch, capsys):
-    monkeypatch.setattr(server, "missing_dependencies", lambda: ["numpy"])
+    monkeypatch.setattr(server, "missing_dependencies", lambda **_: ["numpy"])
     with pytest.raises(SystemExit) as stop:
         server.main(["--instance", "my-app"])
     assert stop.value.code == 3

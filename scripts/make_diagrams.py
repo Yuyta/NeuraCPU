@@ -104,14 +104,15 @@ class SVG:
 # ---------------------------------------------------------------- architecture.svg
 # 層ごとのシステム構成図。説明は短い英語にし、細かい役割は SPEC.md の表に任せる。
 # 登録簿（コマンド・タスク・バックエンド・モデル）は札を並べた箱で描き、点線の「+」札で足せる場所を示す。
-s = SVG(1200, 830, "NeuraCPU architecture",
+s = SVG(1200, 860, "NeuraCPU architecture",
         "Everything inside the frame runs on the local CPU. Going out: search queries, fetching the Web pages "
         "they find, and first-run model downloads.")
-X1, W1 = 150, 250  # 会話の列（登録簿の札が入るよう広め）
+X1, W1 = 150, 240  # 会話の列（登録簿の札が入るよう広め）
 X2, W2 = 420, 230  # 検索の列
 X3, W3 = 670, 236
 MID = [X1 + W1 / 2, X2 + W2 / 2, X3 + W3 / 2]
 BH = 72
+WC = 186           # 資料を合わせる箱。右に、検索へ直接向かう矢印の通り道を残す
 
 
 def band(y, h, label):
@@ -126,11 +127,11 @@ s.box(X1, 76, W1, 56, "note", "User", ["~terminal"], size=12, center=True)
 s.box(X2, 76, W2, 56, "note", "Other apps", ["~over local HTTP"], size=12, center=True)
 s.box(X3, 76, W3, 56, "note", "Developer", ["~evaluation"], size=12, center=True)
 
-s.frame(20, 148, 904, 616, "Local PC  ·  CPU only, no GPU")
-band(176, 104, "Interface")
-band(292, 196, "Core")
-band(500, 124, "Inference")
-band(636, 100, "Data")
+s.frame(20, 148, 904, 646, "Local PC  ·  CPU only, no GPU")
+band(176, 96, "Interface")
+band(284, 234, "Core")
+band(530, 124, "Inference")
+band(666, 100, "Data")
 
 # interface
 s.registry(X1, 188, W1, "entry", "CLI", "main.py · commands.py",
@@ -139,70 +140,79 @@ s.box(X2, 188, W2, BH, "entry", "HTTP Search API", ["neuracpu serve · :18765", 
       size=12, center=True)
 s.box(X3, 188, W3, BH, "entry", "Scripts", ["scripts/", "~benchmarks · evaluation"], size=12, center=True)
 
-# core: tasks and the session on the left, the two search services grouped on the right
-s.registry(X1, 304, W1, "orch", "Tasks", "tasks/ · chosen by prefix or match",
-           [["grounded_qa (default)", "+ task"]])
-s.box(X1, 404, W1, BH, "orch", "Session · toolkit", ["session.py: generate · history", "~router · evidence · prompts"],
+# core: tasks and the session on the left; combining sources above the two search services on the right
+s.registry(X1, 308, W1, "orch", "Tasks", "tasks/ · chosen by prefix or match",
+           [["grounded_qa", "deep_qa", "+ task"]])
+s.box(X1, 428, W1, BH, "orch", "Session · toolkit", ["session.py: generate · history", "~router · evidence · prompts"],
       size=12, center=True)
-s.parts.append(f'<rect x="{X2 - 8}" y="296" width="{X3 + W3 - X2 + 16}" height="88" rx="12" fill="none" '
+s.box(X2, 308, WC, BH, "cap", "Combine sources", ["synthesis.py · no LLM", "~links · dates · conflicts"],
+      size=12, center=True)
+s.parts.append(f'<rect x="{X2 - 8}" y="420" width="{X3 + W3 - X2 + 16}" height="88" rx="12" fill="none" '
                'stroke="#D4911A" stroke-width="1.2" stroke-dasharray="5 4"/>')
-s.box(X2, 304, W2, BH, "cap", "Retrieval engine", ["BM25 + dense + RRF", "~rag_engine.py"], size=12, center=True)
-s.box(X3, 304, W3, BH, "cap", "Web search", ["Brave · web_search.py", "~wikipedia.py: HTTP API only"], size=12, center=True)
+s.box(X2, 428, W2, BH, "cap", "Retrieval engine", ["BM25 + dense + RRF", "~rag_engine.py"], size=12, center=True)
+s.box(X3, 428, W3, BH, "cap", "Web search", ["Brave · web_search.py", "~keyless · web_sources.py"], size=12,
+      center=True)
 
 # inference
-s.registry(X1, 512, W1, "orch", "LLM backends", "llm/ · same ChatModel interface",
+s.registry(X1, 542, W1, "orch", "LLM backends", "llm/ · same ChatModel interface",
            [["llama.cpp (default)", "bitnet"], ["openai-compatible", "+ backend"]])
-s.box(X2, 512, W2, BH, "note", "Local LLM server", ["Ollama · llama-server", "~optional · loopback only"],
+s.box(X2, 542, W2, BH, "note", "Local LLM server", ["Ollama · llama-server", "~optional · loopback only"],
       size=12, center=True, dashed=True)
-s.box(X3, 512, W3, BH, "orch", "Embeddings", ["BGE-M3 · llama.cpp", "~ONNX reranker optional"],
+s.box(X3, 542, W3, BH, "orch", "Embeddings", ["BGE-M3 · llama.cpp", "~ONNX reranker optional"],
       size=12, center=True)
 
 # data
-s.registry(X1, 648, W1, "store", "Models", "model_manager.py · GGUF · ONNX",
+s.registry(X1, 678, W1, "store", "Models", "model_manager.py · GGUF · ONNX",
            [["built-in", "+ catalog.json"]])
-s.box(X2, 648, W2, BH, "store", "Documents", ["docs/ · added folders", "~code (--project)"], size=12, center=True)
-s.box(X3, 648, W3, BH, "store", "Index cache", ["*.npz vectors", "~not in Git"], size=12, center=True)
+s.box(X2, 678, W2, BH, "store", "Documents", ["docs/ · added folders", "~code (--project)"], size=12, center=True)
+s.box(X3, 678, W3, BH, "store", "Index cache", ["*.npz vectors", "~not in Git"], size=12, center=True)
 
 # external services
-s.text(950, 262, "External services", size=13.5)
-s.text(950, 280, "local documents are never sent", size=12, weight="400", color="#4B5563")
-s.box(950, 292, 230, 56, "ext", "Brave Search API", ["~when API key is set"], size=12)
-s.box(950, 352, 230, 56, "ext", "Wikipedia (ja)", ["~HTTP API without key"], size=12)
-s.box(950, 412, 230, 56, "ext", "Public Web pages", ["~text of pages Brave found"], size=12)
-s.box(950, 640, 230, 56, "ext", "Hugging Face", ["~model download"], size=12)
+s.text(950, 336, "External services", size=13.5)
+s.text(950, 354, "local documents are never sent", size=12, weight="400", color="#4B5563")
+s.box(950, 368, 230, 56, "ext", "Brave Search API", ["~when API key is set"], size=12)
+s.box(950, 432, 230, 56, "ext", "Keyless sources", ["~Wikipedia · Hatena · JMA · FX"], size=12)
+s.box(950, 496, 230, 56, "ext", "Public Web pages", ["~text of the pages found"], size=12)
+s.box(950, 670, 230, 56, "ext", "Hugging Face", ["~model download"], size=12)
 
 # arrows
 for x in MID:
     s.arrow([(x, 132), (x, 186)])
-s.arrow([(MID[0], 266), (MID[0], 302)])                      # CLI -> tasks
-s.arrow([(MID[1], 260), (MID[1], 294)])                      # HTTP -> search
-s.arrow([(MID[2], 260), (MID[2], 294)])                      # scripts -> search
-s.arrow([(MID[0], 382), (MID[0], 402)])                      # tasks -> session
-s.arrow([(X1 + W1, 440), (X2 + 60, 440), (X2 + 60, 386)], "evidence", X1 + W1 + 8, 433)
-s.arrow([(MID[0], 476), (MID[0], 510)], "generate", MID[0] + 8, 497)
-s.arrow([(X2 + W2 - 20, 376), (X2 + W2 - 20, 470), (MID[2], 470), (MID[2], 510)])     # retrieval -> embeddings
-s.arrow([(X2 + W2 - 40, 376), (X2 + W2 - 40, 486), (660, 486), (660, 684), (X2 + W2 + 2, 684)])  # -> documents
-s.arrow([(X1 + W1, 548), (X2 - 2, 548)])                     # openai-compatible -> local server
-s.arrow([(MID[0], 612), (MID[0], 646)])                      # backends -> models
-s.arrow([(MID[2], 584), (MID[2], 646)])                      # embeddings -> index cache
-s.arrow([(X3 + W3, 320), (948, 320)])
-s.arrow([(X3 + W3, 366), (948, 366)])
-s.arrow([(X3 + W3 - 26, 376), (X3 + W3 - 26, 440), (948, 440)])
-s.arrow([(X1 + W1 - 40, 648), (X1 + W1 - 40, 630), (MID[1], 630), (MID[1], 586)], "ollama-register", X1 + W1 + 8, 625)
-s.arrow([(MID[0], 726), (MID[0], 748), (1065, 748), (1065, 698)], "first run only", 1075, 728, dashed=True)
-s.text(28, 794, "Solid arrow: call  ·  Dashed arrow: download on first run  ·  "
+CX = X2 + WC / 2
+s.arrow([(MID[0], 266), (MID[0], 306)])                      # CLI -> tasks
+s.arrow([(CX, 260), (CX, 306)], "combine", CX + 8, 298)      # HTTP -> combine
+s.arrow([(X2 + W2 - 22, 260), (X2 + W2 - 22, 418)], "local / web", X2 + W2 - 14, 298)  # HTTP -> search
+s.arrow([(MID[2], 260), (MID[2], 418)])                      # scripts -> search
+s.arrow([(X1 + W1, 344), (X2 - 2, 344)])                     # tasks (deep_qa) -> combine
+s.arrow([(CX, 380), (CX, 418)])                              # combine -> search
+s.arrow([(MID[0], 386), (MID[0], 426)])                      # tasks -> session
+s.arrow([(X1 + W1, 464), (X2 - 10, 464)])                    # session (evidence) -> search
+s.arrow([(MID[0], 500), (MID[0], 540)], "generate", MID[0] + 8, 528)
+s.arrow([(X2 + W2 - 20, 500), (X2 + W2 - 20, 514), (MID[2], 514), (MID[2], 540)])     # retrieval -> embeddings
+s.arrow([(X2 + W2 - 40, 500), (X2 + W2 - 40, 524), (660, 524), (660, 714), (X2 + W2 + 2, 714)])  # -> documents
+s.arrow([(X1 + W1, 578), (X2 - 2, 578)])                     # openai-compatible -> local server
+s.arrow([(MID[0], 642), (MID[0], 676)])                      # backends -> models
+s.arrow([(MID[2], 614), (MID[2], 676)])                      # embeddings -> index cache
+s.arrow([(X3 + W3, 444), (934, 444), (934, 396), (948, 396)])
+s.arrow([(X3 + W3, 464), (948, 464)])
+s.arrow([(X3 + W3, 484), (934, 484), (934, 524), (948, 524)])
+s.arrow([(X1 + W1 - 40, 678), (X1 + W1 - 40, 660), (MID[1], 660), (MID[1], 616)], "ollama-register", X1 + W1 + 8, 655)
+s.arrow([(MID[0], 756), (MID[0], 778), (1065, 778), (1065, 728)], "first run only", 1075, 758, dashed=True)
+s.text(28, 824, "Solid arrow: call  ·  Dashed arrow: download on first run  ·  "
        "Details of each part: SPEC.md §1", size=12, weight="400", color="#6B7280")
-s.chips(28, 806, ["+ …"], "note")
-s.text(80, 819, "Registry slot: add a command, task, backend or model without changing the other parts "
+s.chips(28, 836, ["+ …"], "note")
+s.text(80, 849, "Registry slot: add a command, task, backend or model without changing the other parts "
        "(SPEC.md §4.6)", size=12, weight="400", color="#6B7280")
 s.save("architecture.svg")
 
 # ---------------------------------------------------------------- query_flow.svg
-q = SVG(1200, 900, "質問から回答まで",
-        "A: CLI の 1 回の質問 / B: 索引づくり / C: ローカル検索の中身（検索サーバーも同じ検索を使う）")
+q = SVG(1200, 1190, "質問から回答まで",
+        "A: CLI の 1 回の質問 / B: 索引づくり / C: ローカル検索の中身（検索サーバーも同じ検索を使う） / "
+        "D: 複数の資料を合わせる（長考と combine）")
 q.text(28, 98, "A. CLI の 1 回の質問（既定のタスク neuracpu/tasks/grounded_qa.py）", size=15)
 steps = [
-    ("1. 入力", ["/local /web /think", "などの接頭辞を外す", "~/sources /reindex 等の", "~管理コマンドは即実行"]),
+    ("1. 入力", ["/local /web /think", "などの接頭辞を外す", "~/sources /reindex 等の", "~管理コマンドは即実行",
+                "比較・計算などは D へ"]),
     ("2. ルーター", ["難しい質問", "→ 温度 0.25＋検算指示", "通常 → 温度 0.55", "~挨拶だけなら検索しない"]),
     ("3. Web 要否", ["/web なら必ず", "--web 時は「最新・今日", "・価格…」を含む時", "~比較は最大 3 クエリ"]),
     ("4. 検索", ["ローカル: 上位 5 件", "~広い質問は 8 件", "Web: Brave（任意）", "~詳しくは下の C"]),
@@ -256,16 +266,43 @@ for x, w, title, lines in pipe:
         q.arrow([(prev, 618), (x - 2, 618)])
     prev = x + w
 q.text(1116, 712, "→ CLI は根拠として LLM へ", size=12, weight="600", color="#1F2937", anchor="middle")
-q.text(28, 770, "検索サーバー（neuracpu serve）の場合（他のアプリ向け。LLM は使わない）", size=13.5, color="#374151")
+q.text(28, 770, "検索サーバー（neuracpu serve）の kind: local の場合（他のアプリ向け。LLM は使わない）", size=13.5, color="#374151")
 srv = [
-    (1010, 168, "関連度ゲート", ["上位 1 件が", "cos ≥ 0.62、または", "cos ≥ 0.5 かつ BM25 ≥ 11"]),
+    (1010, 168, "関連度ゲート", ["上位 1 件が", "cos ≥ 0.62、または", "cos ≥ 0.5 かつ BM25 ≥ 11", "~min_rerank で厳しくできる"]),
     (790, 190, "要点だけ抽出", ["質問と重なる行＋次の行", "上位から順に字数を配分", "~既定 700 字（200〜4000）"]),
-    (570, 190, "JSON で返す", ["title・source・locator", "text・score・sparse・dense", "~満たさなければ results: []"]),
+    (570, 190, "JSON で返す", ["title・source・locator・heading", "text・score・sparse・dense", "~満たさなければ results: []"]),
 ]
 for i, (x, w, title, lines) in enumerate(srv):
-    q.box(x, 786, w, 96, "orch", title, lines, size=12, title_size=13.5)
+    q.box(x, 786, w, 114, "orch", title, lines, size=12, title_size=13.5)
     if i:
-        q.arrow([(srv[i - 1][0] - 2, 834), (x + w + 2, 834)])
+        q.arrow([(srv[i - 1][0] - 2, 843), (x + w + 2, 843)])
 q.arrow([(1116, 722), (1116, 760), (1094, 760), (1094, 784)], None)
+
+q.text(28, 946, "D. 複数の資料を合わせる（neuracpu/synthesis.py。集めて確かめる所まで LLM は使わない）", size=15)
+join = [
+    ("1. 集める", ["手元の資料: 上位 3 件", "Web: 質問に近い 2 件", "~Web へ送るのは質問だけ", "~C の関連度ゲートは使わない"]),
+    ("2. つなぐ", ["見つかった文の珍しい語で", "手元の資料をもう 2 件", "~例: 担当者の名前", "~→ 内線一覧"]),
+    ("3. 選ぶ", ["同じ案内の古い版を外す", "質問に近い 5 件に絞る"]),
+    ("4. 縮めて並べる", ["質問に合う文だけ", "合わせて 900 字", "古い順に並べる"]),
+    ("5. 食い違いを調べる", ["同じ言葉で違う数を探す", "新しい方・個人のブログで", "ない方を残す", "~決められなければ両方"]),
+]
+jw, jg = 212, 21
+for i, (title, lines) in enumerate(join):
+    x = 28 + i * (jw + jg)
+    q.box(x, 960, jw, 122, "cap", title, lines, size=12, title_size=13.5)
+    if i:
+        q.arrow([(x - jg + 1, 1021), (x - 1, 1021)])
+deep = [
+    (960, 212, "combine: JSON で返す", ["results・conflicts・skipped"], "entry"),
+    (648, 270, "長考: 1 回で書く", ["メモ → 計算 → 答え（残り時間に合わせて縮める）"], "orch"),
+    (338, 270, "検算", ["計算違い・時間切れなら、答えだけ書き直す"], "orch"),
+    (28, 270, "答え", ["出典つき・30 秒が目安"], "orch"),
+]
+for x, w, title, lines, kind in deep:
+    q.box(x, 1112, w, 62, kind, title, lines, size=11.5, title_size=13.5)
+q.arrow([(1066, 1082), (1066, 1110)])
+q.arrow([(1000, 1082), (1000, 1097), (783, 1097), (783, 1110)])
+q.arrow([(646, 1143), (610, 1143)])
+q.arrow([(336, 1143), (300, 1143)])
 q.save("query_flow.svg")
 print("ok")
