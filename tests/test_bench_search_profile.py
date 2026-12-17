@@ -83,3 +83,13 @@ def test_questions_match_the_pinned_corpus(tmp_path):
 def test_gold_lines_are_json_objects():
     for line in (ROOT / "scripts" / "search_qa.jsonl").read_text(encoding="utf-8").splitlines():
         assert isinstance(json.loads(line), dict)
+
+
+def test_rerank_report_counts_by_score():
+    rows = [
+        {**row("tune", True, True, 0.1, 0), "rerank": -1.0},
+        {**row("tune", False, False, 0.9, 30), "rerank": -4.0},
+    ]
+    report = bench.rerank_report(rows, [-5.0, -3.0, 0.0])
+    found = [(v["tune"]["found"], v["tune"]["abstained"]) for v in report.values()]
+    assert found == [("1/1", "0/1"), ("1/1", "1/1"), ("0/1", "1/1")]

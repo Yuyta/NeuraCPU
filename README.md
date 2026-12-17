@@ -25,6 +25,14 @@ uv run python main.py --source <folder-or-file> # extra local source for this ru
 uv run python main.py --project <repo>          # code-aware retrieval, tree view and /apply
 ```
 
+## Questions that need several sources
+
+Questions that compare, add up or ask for several things switch to a slower "deep" mode; `/deep <question>` forces it. Plain code gathers local documents (and Web pages with `--web`), follows names from one document to the next, drops outdated versions and checks conflicting numbers and arithmetic, so a small model only reads a short brief. It aims to finish within 30 seconds on a CPU. Other apps can request the same brief, without any LLM, through the HTTP search API (`"kind": "combine"`). SPEC.md §3.8 has the details, §7.2 the measurements.
+
+```powershell
+uv run python main.py --deep-model <key>        # optional: a larger model for deep mode only
+```
+
 ## Switching and adding models
 
 Models are looked up in a catalog, so a new model needs no code changes:
@@ -37,7 +45,8 @@ Models are looked up in a catalog, so a new model needs no code changes:
 {
   "my-gguf":      {"path": "D:/models/new-model-Q4_K_M.gguf", "description": "new local model"},
   "ollama-qwen3": {"backend": "openai-compatible", "server_url": "http://127.0.0.1:11434/v1",
-                   "server_model": "qwen3:4b", "description": "served by Ollama"}
+                   "server_model": "qwen3:4b", "generation": {"reasoning_effort": "none"},
+                   "description": "served by Ollama, hidden reasoning turned off"}
 }
 ```
 
@@ -63,7 +72,7 @@ $env:BRAVE_SEARCH_API_KEY = "your-key"
 uv run python main.py --web
 ```
 
-`--web` searches automatically for time-sensitive questions; `/web <question>` always searches. Only the search terms are sent to Brave Search; local file contents and retrieved snippets never leave the machine.
+`--web` searches automatically for time-sensitive questions; `/web <question>` always searches. Only the search terms are sent to Brave Search; local file contents and retrieved snippets never leave the machine. Deep mode with `--web` also works without a key: it uses Japanese Wikipedia (when there is no Brave key), and weather, exchange-rate and Hatena Bookmark sources when the question calls for them.
 
 ## Optional components
 
@@ -86,7 +95,7 @@ uv run python main.py --backend bitnet --bitnet-root <BitNet folder> --bitnet-mo
 uv run --project <NeuraCPU folder> --no-sync python -X utf8 -m neuracpu serve --port 18765 --instance <caller-name> --source <docs>
 ```
 
-- `--profile <file.toml>` sets chunking and relevance thresholds per collection (example: `docs/search_profile.example.toml`). Without it the defaults are used.
+- `--profile <file.toml>` sets chunking and relevance thresholds per collection (example: `docs/search_profile.example.toml`). Without it the defaults are used. Setting `min_rerank` (about `-3.0`) lets the optional reranker decide whether the documents contain an answer: far fewer false matches, at the cost of about 840 MB of RAM and 0.8 s per search (needs `uv sync --extra rerank`; downloads about 571 MB on first use).
 - The index is stored in `<data-dir>/search/<instance>/index.<profile id>.npz` (`--data-dir` defaults to `data/`, ignored by Git), so callers never name index files.
 - `--owner-pid <pid>` stops the server about 2 seconds after the caller exits. On Windows, stop it with the whole process tree (`taskkill /PID <uv pid> /T /F`).
 
@@ -96,8 +105,10 @@ Register a catalog model with Ollama under a logical name (no download; prints o
 uv run --project <NeuraCPU folder> --no-sync python -X utf8 -m neuracpu ollama-register --model qwen-3b --name neuracpu-qwen2.5-3b
 ```
 
-- `GET /health` -> `{"ok": true, "api": "1.1", "features": ["profile", "serve"], "profile": "<id>", "chunks": 25, "sources": [...], "web": "wikipedia", "index_seconds": 3.1}`
-- `POST /search {"kind": "local" | "web", "query": "...", "max_chars": 700, "top_k": 3}` -> `{"ok": true, "provider": "local", "results": [{"title", "source", "locator", "url", "text"}], "ms": 12.3}`
+- `GET /health` -> `{"ok": true, "api": "1.2", "features": ["profile", "serve", "heading", "rerank", "web_sources", "embed", "web_score"], "profile": "<id>", "embedding_id": "<id>", "chunks": 25, "sources": [...], "web": "wikipedia", "web_sources": ["weather", "exchange", "wikipedia", "hatena"], "index_seconds": 3.1}`
+- `POST /search {"kind": "local" | "web", "query": "...", "max_chars": 700, "top_k": 3}` -> `{"ok": true, "provider": "local", "results": [{"title", "source", "locator", "url", "text"}], "ms": 12.3}`. Local results also carry scores and the nearest `heading` / `heading_id`. For `"web"`, an optional `min_dense` (about `0.55` for Wikipedia) drops articles that are far from the question.
+- For `"web"`, an optional `"web_sources": ["weather", "exchange", "wikipedia", "hatena"]` searches several sources without an API key: Japanese weather forecasts (JMA), daily exchange rates (Frankfurter), Wikipedia and Japanese news/blog articles (Hatena Bookmark). Sources that could not answer are listed in `skipped` with the reason. Without it, Web search works as before. See SPEC.md for the terms and limits of each source.
+- `POST /embed {"texts": ["...", ...]}` -> `{"ok": true, "embedding_id": "<id>", "dimensions": 1024, "vectors": [[...], ...], "ms": 46.0}` (up to 64 texts of 1000 characters, normalized vectors). Store `embedding_id` with saved vectors and rebuild them when it changes.
 
 ## Repository layout
 

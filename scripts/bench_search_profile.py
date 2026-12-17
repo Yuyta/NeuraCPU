@@ -20,6 +20,8 @@ NeuraCPU の既定の検索プロファイルを決めるための評価。資�
 - abstained: 答えのない質問で「答えなし」と判定した数
 しきい値（min_dense・min_sparse・strong_dense）は、索引を作り直さずに、記録した最上位の
 類似度と語の一致の強さから格子で選ぶ。
+--reranker を付けると、上位の箇所を reranker で採点し、プロファイルの min_rerank の値ごとの found と
+abstained も出す（約 840 MB のメモリと、1問 約 0.8 秒が余分にかかる）。
 索引の大きさは、埋め込み（メモリに載る float32 の行列）と保存した索引ファイルの MB で記録する。
 --chunks の各項目に :align を付けると、チャンクを文（行）の頭から始める（プロファイルの chunk_align）。tune で found と abstained の割合の和が最大の組を選び、
 同じ点なら今の既定値に近い組を選ぶ。heldout の数字は選んだ値の確認に使う。
@@ -30,6 +32,7 @@ from __future__ import annotations
 import argparse
 import itertools
 import json
+import math
 import statistics
 import subprocess
 import sys
@@ -104,6 +107,9 @@ GRID = {
     "min_sparse": frange(5.0, 16.0, 1.0),
     "strong_dense": frange(0.55, 0.75, 0.01),
 }
+
+
+RERANK_GRID = frange(-6.0, 2.0, 1.0)
 
 
 def load_gold(path: Path) -> list[dict]:
@@ -181,6 +187,18 @@ def report_for(rows: Sequence[dict], grid: dict[str, list[float]] = GRID) -> dic
     }
 
 
+def rerank_report(rows: Sequence[dict], grid: Sequence[float] = RERANK_GRID) -> dict:
+    """reranker の点数だけで「答えあり」を決めた時の、min_rerank の値ごとの成績"""
+    scored = [{**r, "dense": r["rerank"]} for r in rows]
+    return {
+        str(value): {
+            split: summarize(split_rows(scored, split), Thresholds(math.inf, math.inf, value))
+            for split in ("tune", "heldout")
+        }
+        for value in grid
+    }
+
+
 def materialize_corpus(rev: str, out_dir: Path) -> list[Path]:
     """決まった版の NeuraCPU の文書を out_dir に書き出す（作業中の変更の影響を受けない）"""
     target = out_dir / rev
@@ -210,6 +228,8 @@ def measure(service, gold: Sequence[dict], max_chars: int, top_k: int) -> list[d
         started = time.perf_counter()
         results = service.rag.search(query, top_k=top_k, candidate_k=40)
         picked = select_evidence(service.tokens, query, [r["text"] for r in results], max_chars)
+        reranker = getattr(service, "reranker", None)
+        scores = reranker.score(query, [r["text"] for r in results]) if reranker and results else []
         ms = (time.perf_counter() - started) * 1000
         evidence = "\n".join(text for _, text in picked)
         top = results[0] if results else {}
@@ -228,6 +248,8 @@ def measure(service, gold: Sequence[dict], max_chars: int, top_k: int) -> list[d
                 "ms": round(ms, 1),
             }
         )
+        if reranker:
+            rows[-1]["rerank"] = round(max(scores, default=-math.inf), 3)
     return rows
 
 
@@ -264,6 +286,8 @@ def main(argv=None):
                         help="埋め込みに読ませるトークン数の上限（rag_engine.EMBED_MAX_TOKENS の比較用）")
     parser.add_argument("--embedding-model", default="bge-m3",
                         help=f"埋め込みモデルのキー（一覧のキーか {', '.join(CANDIDATE_EMBEDDINGS)}）")
+    parser.add_argument("--reranker", action="store_true",
+                        help="min_rerank の比較（uv sync --extra rerank が必要。初回に約 571 MB を取得）")
     parser.add_argument("--work-dir", default=str(ROOT / "data" / "bench"))
     parser.add_argument("--output", default=None, help="既定は <work-dir>/search_profile.json")
     args = parser.parse_args(argv)
@@ -305,6 +329,11 @@ def main(argv=None):
         cache = work / "index" / f"index.{model_tag}{profile.cache_id}.npz"
         cache.parent.mkdir(parents=True, exist_ok=True)
         service = Service(sources, cache, args.threads, profile, embedding_model_key=args.embedding_model)
+        if args.reranker:
+            # 索引は min_rerank に関係しないので、プロファイルの ID を変えずに reranker だけを足す
+            service.reranker = service._load_reranker(args.threads)
+            if service.reranker is None:
+                parser.error("reranker を読み込めません")
         rows = measure(service, gold, args.max_chars, args.top_k)
         entry = {
             "chunk_chars": chars,
@@ -316,6 +345,7 @@ def main(argv=None):
             "index_seconds": round(service.index_seconds, 1),
             "median_search_ms": round(statistics.median(r["ms"] for r in rows), 1),
             **report_for(rows),
+            **({"rerank": rerank_report(rows)} if args.reranker else {}),
             "rows": rows,
         }
         report["configs"].append(entry)

@@ -34,6 +34,9 @@ class SearchProfile:
     table_cells: bool | None = None
     # True にすると、索引のチャンクを文（行）の頭から始める（rag_engine._chunk_text の align）
     chunk_align: bool = False
+    # 数を書くと、「資料に答えがあるか」を reranker の点数で決める（上の3つのしきい値の代わり）。
+    # 約 840 MB のメモリと、1回の検索で約 0.8 秒が余分にかかるので、既定では使わない（SPEC.md「7.2」）
+    min_rerank: float | None = None
 
     @property
     def uses_table_cells(self) -> bool:
@@ -54,6 +57,8 @@ class SearchProfile:
         # 足した項目は既定値の時は ID に入れない（既存の索引と /health の profile を変えないため）
         if self.chunk_align:
             settings["chunk_align"] = True
+        if self.min_rerank is not None:
+            settings["min_rerank"] = self.min_rerank
         canonical = json.dumps(settings, sort_keys=True, separators=(",", ":"))
         return hashlib.sha256(canonical.encode("utf-8")).hexdigest()[:10]
 
@@ -67,6 +72,7 @@ PROFILE_KEYS = {
     "strong_dense",
     "table_cells",
     "chunk_align",
+    "min_rerank",
 }
 
 
@@ -118,6 +124,12 @@ def load_search_profile(path: Path) -> SearchProfile:
     values["table_cells"] = table_cells
     if not isinstance(values.setdefault("chunk_align", False), bool):
         raise ValueError("chunk_align は true または false で指定してください")
+    min_rerank = values.get("min_rerank")
+    if min_rerank is not None:
+        if (isinstance(min_rerank, bool) or not isinstance(min_rerank, (int, float))
+                or not math.isfinite(min_rerank)):
+            raise ValueError("min_rerank は有限の数値で指定してください")
+        values["min_rerank"] = float(min_rerank)
     return SearchProfile(**values)
 
 

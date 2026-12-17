@@ -118,6 +118,10 @@ class WebSearch:
             result["fetch_status"] = f"取得失敗: {type(exc).__name__}: {exc}"
         return result
 
+    def page_text(self, url: str) -> str:
+        """1ページの本文（公開 HTTPS だけ、robots.txt を守る）。読めない時は空"""
+        return self._fetch_page({"url": url}).get("text", "")
+
     def search(self, query: str, count: int = 5, fetch_pages: bool = True) -> List[Dict[str, Any]]:
         if not self.api_key:
             raise RuntimeError("Web検索には BRAVE_SEARCH_API_KEY が必要です。ローカル資料だけの検索は引き続き利用できます。")

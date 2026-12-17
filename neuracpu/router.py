@@ -55,6 +55,19 @@ def is_broad_question(query: str) -> bool:
     return any(word in query.casefold() for word in _BROAD_WORDS)
 
 
+# 比べる・足し引きする・いくつも聞く質問。1つの資料を写すだけでは答えられないことが多い
+_SYNTHESIS_PATTERN = re.compile(
+    r"どちら|どっち|見?比べ|比較|違い|違う？|差は|食い違|"
+    r"合計|合わせて|何.{0,4}(?:増えた|減った)|足りる|"
+    r"まとめて|総合的|予算.{0,12}(?:円|以内)|"
+    r"と、?[^。？?]{1,16}を教えて|[^。？?]{2,}も教えて|[？?].{2,}[？?]")
+
+
+def needs_synthesis(query: str) -> bool:
+    """いくつもの資料を合わせて考える質問か（長考に回す）。コードの質問は別の扱いなので含めない。"""
+    return not any(marker in query for marker in _CODE_MARKERS) and bool(_SYNTHESIS_PATTERN.search(query))
+
+
 @dataclass
 class RetrievalPlan:
     do_local: bool

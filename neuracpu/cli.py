@@ -27,6 +27,7 @@ from .tasks import run_request
 def parse_args(argv=None):
     parser = argparse.ArgumentParser(description="NeuraCPU: CPU-first grounded local assistant")
     parser.add_argument("--model", default=DEFAULT_MODEL, help=f"モデルキーまたはGGUFパス: {', '.join(MODEL_CATALOG)}")
+    parser.add_argument("--deep-model", help="長考（/deep）の時だけ使うモデルキー。省略すれば --model と同じ")
     parser.add_argument("--backend", choices=available_backends(), default=None,
                         help="推論バックエンド。既定はモデル一覧の指定、無ければ llama.cpp")
     parser.add_argument("--project", help="コードベースをローカル情報源として追加")
@@ -50,11 +51,11 @@ def parse_args(argv=None):
 
 
 def settings_from_args(args) -> SessionSettings:
-    known = {"model", "backend", "project", "source", "rag", "web", "threads", "context", "no_speculative",
+    known = {"model", "deep_model", "backend", "project", "source", "rag", "web", "threads", "context", "no_speculative",
              "no_dense", "dense_threshold", "embedding_model", "reranker", "reranker_model"}
     return SessionSettings(
         model=args.model, threads=args.threads, context=args.context,
-        speculative=not args.no_speculative, backend=args.backend,
+        speculative=not args.no_speculative, backend=args.backend, deep_model=args.deep_model,
         backend_options={key: value for key, value in vars(args).items() if key not in known},
         rag_enabled=args.rag, extra_sources=list(args.source), web_enabled=args.web)
 
@@ -68,8 +69,9 @@ def main():
 
     print("=" * 72)
     print(" NeuraCPU — CPU only / grounded local & Web retrieval")
-    print(" /sources /addsource /removesource /reindex /local /web /think /models /clear /apply /project /quit")
-    print(" Web検索語はBrave Searchへ送信されます。ローカル検索結果はWeb検索へ渡しません。")
+    print(" /sources /addsource /removesource /reindex /local /web /think /deep /models /clear /apply /project /quit")
+    print(" Web検索語はBrave Searchへ（長考では、Wikipedia・はてなブックマーク・Frankfurterへも）送信されます。")
+    print(" ローカル検索結果はWeb検索へ渡しません。")
     print("=" * 72)
 
     settings = settings_from_args(args)

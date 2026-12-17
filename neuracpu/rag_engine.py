@@ -15,7 +15,7 @@ except ImportError:
     Llama = None
 
 from .code_index import CODE_EXTENSIONS, structure_code
-from .document_sources import discover_files, extract_file, file_fingerprint
+from .document_sources import Heading, discover_files, extract_document, file_fingerprint
 from .model_manager import get_model_path, get_model_spec
 from .paths import DOCS_DIR, MODELS_DIR
 
@@ -95,6 +95,17 @@ def _chunk_text(text: str, size: int, overlap: int, align: bool = False) -> List
     return result
 
 
+def _headings_in(piece: str, text: str, line_offset: int, headings: Sequence[Heading]) -> List[Heading]:
+    """チャンク piece にかかる見出し。最初は先頭の時点での見出し（なければ省く）、続けて途中で始まる見出し。
+
+    line_offset は piece が始まる行の、本文 text の中の位置。返す offset は piece の中の位置にする
+    """
+    start = max(0, text.find(piece, line_offset))
+    current = [h._replace(offset=0) for h in headings if h.offset <= start][-1:]
+    return current + [h._replace(offset=h.offset - start) for h in headings
+                      if start < h.offset < start + len(piece)]
+
+
 class LocalRAGEngine:
     """CPU-first index. Embeddings are cached by content hash and model identity."""
 
@@ -117,6 +128,8 @@ class LocalRAGEngine:
         self.chunks: List[Dict[str, Any]] = []
         self.embeddings: Optional[np.ndarray] = None
         self._embedding_identity = self._get_embedding_identity()
+        self._loaded_identity = ""  # 読み込んだモデルの同一性（読み込む前は空）
+        self._embedder_failed = False  # warm_up で読み込めなかった
         self._indexed_roots: List[Path] = []
         self._snapshot: Dict[str, Tuple[int, int]] = {}
         self._last_refresh_check = 0.0
@@ -145,6 +158,21 @@ class LocalRAGEngine:
         except Exception:
             return f"{self.embedding_model_key}:unavailable"
 
+    @property
+    def embedding_id(self) -> str:
+        """埋め込みを作るモデルの ID。同じ ID の埋め込みどうしだけを比べられる。使えなければ空。
+
+        索引のベクトルを作り直す条件（モデルのファイルと、読むトークン数の上限）と同じもので決まる。
+        ファイルの場所が分からないよう、ハッシュにして返す
+        """
+        if not self.enable_dense or self._embedder_failed:
+            return ""
+        identity = self._loaded_identity or self._get_embedding_identity()
+        if identity.endswith(":unavailable"):
+            return ""
+        name = Path(self.embedding_model_key).stem
+        return f"{name}-{hashlib.sha256(identity.encode('utf-8')).hexdigest()[:12]}"
+
     def _init_embedder(self):
         if not self.enable_dense:
             raise RuntimeError("Dense検索は無効です")
@@ -157,6 +185,7 @@ class LocalRAGEngine:
                                          n_threads=self.embedding_threads, n_ctx=4096,
                                          n_batch=EMBED_MAX_TOKENS, n_ubatch=EMBED_MAX_TOKENS,
                                          verbose=False)
+            self._loaded_identity = self._get_embedding_identity()
         return self.embedding_model
 
     def _init_reranker(self):
@@ -199,6 +228,7 @@ class LocalRAGEngine:
             self.get_embedding("準備")
         except Exception as exc:
             print(f"[RAG] 埋め込みモデルを先に読み込めません: {exc}")
+            self._embedder_failed = True
             return False
         return True
 
@@ -209,7 +239,7 @@ class LocalRAGEngine:
         errors = []
         for path in files:
             try:
-                text = extract_file(path)
+                text, headings = extract_document(path)
                 if not text:
                     continue
                 root = next((candidate for candidate in roots if candidate.is_dir() and path.is_relative_to(candidate)), None)
@@ -227,6 +257,7 @@ class LocalRAGEngine:
                     pieces = [{"text": piece, "line_start": line_start, "line_end": line_end, "symbol": "", "references": []}
                               for piece, line_start, line_end in _chunk_text(
                                   text, self.chunk_size, self.chunk_overlap, self.chunk_align)]
+                line_offsets = [0, *(match.end() for match in re.finditer("\n", text))] if headings else []
                 occurrences: Dict[str, int] = {}
                 for chunk_no, piece_info in enumerate(pieces):
                     piece = piece_info["text"]
@@ -244,6 +275,8 @@ class LocalRAGEngine:
                         "text": piece, "content_hash": chunk_hash, "file_hash": content_hash, "chunk_no": chunk_no,
                         "extension": ext, "symbol": symbol,
                         "references": piece_info.get("references", []),
+                        "headings": (_headings_in(piece, text, line_offsets[line_start - 1], headings)
+                                     if headings else []),
                     })
             except Exception as exc:
                 errors.append(f"{path}: {exc}")

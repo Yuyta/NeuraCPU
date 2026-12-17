@@ -50,3 +50,29 @@
 {"split":"heldout","query":"富士山の高さは何メートル？","relevant_sources":[],"expected_contains":[]}
 {"split":"tune","query":"検索サーバーに API キーで認証をかける方法は？","relevant_sources":[],"expected_contains":[]}
 {"split":"heldout","query":"NeuraCPU の販売価格は？","relevant_sources":[],"expected_contains":[]}
+{"split":"tune","query":"reranker を GPU で動かすオプションは？","relevant_sources":[],"expected_contains":[]}
+{"split":"heldout","query":"検索サーバーを複数のプロセスで負荷分散する方法は？","relevant_sources":[],"expected_contains":[]}
+{"split":"tune","query":"検索サーバーの索引を暗号化する設定は？","relevant_sources":[],"expected_contains":[]}
+{"split":"heldout","query":"/search の結果をページ送りする引数は？","relevant_sources":[],"expected_contains":[]}
+{"split":"tune","query":"音声ファイルを文字起こしして索引に入れる手順は？","relevant_sources":[],"expected_contains":[]}
+{"split":"heldout","query":"チャットの履歴を PDF に書き出すコマンドは？","relevant_sources":[],"expected_contains":[]}
+{"split":"tune","query":"CLI の表示を英語に切り替える方法は？","relevant_sources":[],"expected_contains":[]}
+{"split":"heldout","query":"NeuraCPU を Android で動かす手順は？","relevant_sources":[],"expected_contains":[]}
+{"split":"tune","query":"モデルをファインチューニングする手順は？","relevant_sources":[],"expected_contains":[]}
+{"split":"heldout","query":"LoRA アダプターを読み込むオプションは？","relevant_sources":[],"expected_contains":[]}
+{"split":"tune","query":"リフレッシュ休暇を翌年に繰り越せますか？","relevant_sources":[],"expected_contains":[]}
+{"split":"heldout","query":"株式会社ネウラの本社はどこにありますか？","relevant_sources":[],"expected_contains":[]}
+{"split":"tune","query":"Project Aether の責任者は誰ですか？","relevant_sources":[],"expected_contains":[]}
+{"split":"heldout","query":"BitNet のモデルをビルドするのにかかる時間は？","relevant_sources":[],"expected_contains":[]}
+{"split":"tune","query":"Wikipedia の検索を英語版に切り替える設定は？","relevant_sources":[],"expected_contains":[]}
+{"split":"heldout","query":"Brave の代わりに Google 検索を使う設定は？","relevant_sources":[],"expected_contains":[]}
+{"split":"tune","query":"Qwen2.5-3B の学習データはいつまでのものですか？","relevant_sources":[],"expected_contains":[]}
+{"split":"heldout","query":"ERR_GPU_003 の対処方法は？","relevant_sources":[],"expected_contains":[]}
+{"split":"tune","query":"検索結果を CSV で保存するコマンドは？","relevant_sources":[],"expected_contains":[]}
+{"split":"heldout","query":"埋め込みを Redis に保存する設定は？","relevant_sources":[],"expected_contains":[]}
+{"split":"tune","query":"/apply の変更を一度に全部取り消すコマンドは？","relevant_sources":[],"expected_contains":[]}
+{"split":"heldout","query":"文書を日本語から英語に翻訳するコマンドは？","relevant_sources":[],"expected_contains":[]}
+{"split":"tune","query":"スプレッドシートのグラフを読み取る設定は？","relevant_sources":[],"expected_contains":[]}
+{"split":"heldout","query":"NeuraCPU の開発チームの人数は？","relevant_sources":[],"expected_contains":[]}
+{"split":"tune","query":"ollama-register で登録したモデルを消すコマンドは？","relevant_sources":[],"expected_contains":[]}
+{"split":"heldout","query":"NeuraCPU の自動更新を止める設定は？","relevant_sources":[],"expected_contains":[]}

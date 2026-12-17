@@ -5,6 +5,7 @@ CLI 以外（GUI や HTTP など）から使う時は `emit` を差し替えれ�
 from __future__ import annotations
 
 import time
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional
@@ -33,6 +34,7 @@ class SessionSettings:
     rag_enabled: bool = True
     extra_sources: List[str] = field(default_factory=list)
     web_enabled: bool = False
+    deep_model: Optional[str] = None  # 長考（/deep）の時だけ使うモデル。None なら model と同じ
 
 
 def load_model(settings: SessionSettings, model: Optional[str] = None) -> ChatModel:
@@ -72,6 +74,8 @@ class AssistantSession:
         self.history: List[Dict[str, str]] = []
         self.last_response = ""
         self.model_name = settings.model
+        self._deep_llm: Optional[ChatModel] = None
+        self.web_sources = None  # 長考の Web 検索。初めて使う時に作る
 
     # --- 情報源とプロジェクト ---
     def refresh_index(self, force: bool = False) -> None:
@@ -99,9 +103,11 @@ class AssistantSession:
         return messages
 
     def generate(self, messages: List[Dict[str, str]], *, temperature: float,
-                 max_tokens: int = DEFAULT_MAX_TOKENS, show: bool = True, **options: Any) -> Optional[str]:
+                 max_tokens: int = DEFAULT_MAX_TOKENS, show: bool = True,
+                 stop_at: Optional[float] = None, **options: Any) -> Optional[str]:
         """ストリームで生成して表示し、全文を返す。失敗したら表示して None。
 
+        `stop_at`（`time.time()` の値）を過ぎたら、そこまでの文を返す。
         モデル一覧の `generation` は、タスクが決めた値より優先する（新しいモデルの推奨値を使うため）。
         """
         emit = self.emit if show else (lambda *args, **kwargs: None)
@@ -123,6 +129,8 @@ class AssistantSession:
                         first_token = time.time()
                     emit(content, end="", flush=True)
                     response_text += content
+                if stop_at is not None and time.time() >= stop_at:
+                    break
             emit()
             end = time.time()
             ttft = (first_token - t_start) if first_token else end - t_start
@@ -162,6 +170,26 @@ class AssistantSession:
             self.emit(f"[Model] 元のモデルも読み込めません: {exc}")
         return False
 
+    @contextmanager
+    def deep_thinking(self):
+        """長考の間だけ `deep_model` に替える。初めての時に読み込み、使えなければいつものモデルのまま続ける。"""
+        key = self.settings.deep_model
+        if key and key != self.model_name and self._deep_llm is None:
+            try:
+                self._deep_llm = load_model(self.settings, key)
+            except (Exception, SystemExit) as exc:
+                self.emit(f"[Model] 長考のモデル {key} を使えないため、{self.model_name} で考えます: {exc}")
+                self.settings.deep_model = None
+        if not self.settings.deep_model or self._deep_llm is None:
+            yield
+            return
+        usual = self.llm, self.model_name
+        self.llm, self.model_name = self._deep_llm, key
+        try:
+            yield
+        finally:
+            self.llm, self.model_name = usual
+
     def _close_llm(self) -> None:
         if self.llm is not None and hasattr(self.llm, "close"):
             try:
@@ -171,7 +199,7 @@ class AssistantSession:
         self.llm = None
 
     def close(self) -> None:
-        for model in (self.llm, self.rag.embedding_model):
+        for model in (self.llm, self._deep_llm, self.rag.embedding_model):
             if model is not None and hasattr(model, "close"):
                 try:
                     model.close()
