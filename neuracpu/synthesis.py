@@ -225,7 +225,7 @@ def _nearest(question: str, rag, articles: List[Dict], lock) -> List[Dict]:
     scored = []
     for article in articles:
         with lock:
-            lead = rag.get_embedding(f"{article['title']}\n{article['text'][:WEB_LEAD_CHARS]}")
+            lead = rag.get_embedding(f"{rag.document_prefix()}{article['title']}\n{article['text'][:WEB_LEAD_CHARS]}")
         scored.append({**article, "dense_score": float(wanted @ lead)})
     return sorted(scored, key=lambda article: -article["dense_score"])[:WEB_TOP]
 

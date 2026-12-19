@@ -16,7 +16,7 @@ except ImportError:
 
 from .code_index import CODE_EXTENSIONS, structure_code
 from .document_sources import Heading, discover_files, extract_document, file_fingerprint
-from .model_manager import get_model_path, get_model_spec
+from .model_manager import file_sha256, get_model_path, get_model_spec, get_tokenizer_path
 from .paths import DOCS_DIR, MODELS_DIR
 
 DOCS_DIR.mkdir(exist_ok=True)
@@ -106,6 +106,25 @@ def _headings_in(piece: str, text: str, line_offset: int, headings: Sequence[Hea
                       if start < h.offset < start + len(piece)]
 
 
+def _hf_tokenize(path: Path):
+    """llama-cpp-python の Llama.tokenize の代わり。Hugging Face の tokenizer.json で区切る。
+
+    変換した GGUF の中には、区切り方が元のモデルと違うものがある（ruri-v3 の GGUF は SentencePiece を
+    WordPiece として持ち、日本語の多くが未知語になる）。語彙の番号が同じなら、元の tokenizer で区切った
+    番号をそのまま渡せば元のモデルと同じベクトルになる。先頭と末尾の特殊トークンは tokenizer.json が付ける
+    """
+    try:
+        from tokenizers import Tokenizer
+    except ImportError as exc:
+        raise RuntimeError("この埋め込みモデルには tokenizers が要ります（`uv sync --extra rerank`）") from exc
+    tokenizer = Tokenizer.from_file(str(path))
+
+    def tokenize(text: bytes, add_bos: bool = True, special: bool = False) -> List[int]:
+        return tokenizer.encode(text.decode("utf-8", errors="replace")).ids
+
+    return tokenize
+
+
 class LocalRAGEngine:
     """CPU-first index. Embeddings are cached by content hash and model identity."""
 
@@ -154,9 +173,22 @@ class LocalRAGEngine:
             path = get_model_path(self.embedding_model_key, auto_download=False)
             stat = path.stat()
             return (f"{self.embedding_model_key}:{path.resolve()}:{stat.st_size}:{stat.st_mtime_ns}"
-                    f":tokens={EMBED_MAX_TOKENS}")
+                    f":tokens={EMBED_MAX_TOKENS}{self._text_identity()}")
         except Exception:
             return f"{self.embedding_model_key}:unavailable"
+
+    def _text_identity(self) -> str:
+        """資料のベクトルを変える設定（別の tokenizer、資料の前に付ける文）。どちらも無いモデルでは空で、
+        今までの索引の同一性を変えない"""
+        spec = get_model_spec(self.embedding_model_key) or {}
+        parts = ""
+        tokenizer = get_tokenizer_path(self.embedding_model_key, auto_download=False)
+        if tokenizer is not None:
+            digest = (spec.get("tokenizer") or {}).get("sha256") or file_sha256(tokenizer)
+            parts += f":tokenizer={str(digest)[:16]}"
+        if self.document_prefix():
+            parts += f":document_prefix={self.document_prefix()}"
+        return parts
 
     @property
     def embedding_id(self) -> str:
@@ -185,6 +217,9 @@ class LocalRAGEngine:
                                          n_threads=self.embedding_threads, n_ctx=4096,
                                          n_batch=EMBED_MAX_TOKENS, n_ubatch=EMBED_MAX_TOKENS,
                                          verbose=False)
+            tokenizer = get_tokenizer_path(self.embedding_model_key)
+            if tokenizer is not None:
+                self.embedding_model.tokenize = _hf_tokenize(tokenizer)
             self._loaded_identity = self._get_embedding_identity()
         return self.embedding_model
 
@@ -208,6 +243,13 @@ class LocalRAGEngine:
         Qwen3-Embedding のように、質問と資料で書き方を変えるモデルのため。bge-m3 には無い。
         """
         return str((get_model_spec(self.embedding_model_key) or {}).get("query_prefix") or "")
+
+    def document_prefix(self) -> str:
+        """資料（チャンクと Web の記事の冒頭）の埋め込みの前に付ける文（モデル一覧の document_prefix）。
+
+        ruri-v3 のように、資料の側にも決まった前置きを付けて学習したモデルのため。bge-m3 には無い。
+        """
+        return str((get_model_spec(self.embedding_model_key) or {}).get("document_prefix") or "")
 
     def get_embedding(self, text: str) -> np.ndarray:
         self._init_embedder()
@@ -311,7 +353,7 @@ class LocalRAGEngine:
         if missing and self.enable_dense:
             try:
                 for progress, idx in enumerate(missing, 1):
-                    vectors[idx] = self.get_embedding(raw_chunks[idx]["text"])
+                    vectors[idx] = self.get_embedding(self.document_prefix() + raw_chunks[idx]["text"])
                     if progress % 25 == 0 or progress == len(missing):
                         print(f"[RAG] 埋め込み更新: {progress}/{len(missing)}")
             except Exception as exc:

@@ -254,7 +254,7 @@ class Service:
         wanted = self._embedding(self.rag.query_prefix() + query)
         scored = []
         for result in results:
-            lead = f"{result['title']}\n{result['text'][:WEB_LEAD_CHARS]}"
+            lead = f"{self.rag.document_prefix()}{result['title']}\n{result['text'][:WEB_LEAD_CHARS]}"
             dense = round(float(wanted @ self._embedding(lead)), 3)
             if dense >= min_dense:
                 scored.append({**result, "dense": dense})
