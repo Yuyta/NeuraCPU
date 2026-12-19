@@ -340,3 +340,57 @@ def test_query_prefix_is_added_to_the_question_only(tmp_path, catalog, monkeypat
     rag._build_lexical_index()
     rag.search("ポート", top_k=1)
     assert seen == ["Query:ポート"]
+
+
+def test_document_prefix_goes_to_chunks_and_changes_the_identity(tmp_path, catalog, monkeypatch):
+    import numpy as np
+
+    from neuracpu.rag_engine import LocalRAGEngine
+
+    (tmp_path / "e.gguf").write_bytes(b"x")
+    (tmp_path / "docs").mkdir()
+    (tmp_path / "docs" / "a.md").write_text("ポートは 18765 です。", encoding="utf-8")
+    model_manager.register_model("plain-embed", path=str(tmp_path / "e.gguf"), is_embedding=True)
+    model_manager.register_model("doc-embed", path=str(tmp_path / "e.gguf"), is_embedding=True,
+                                 query_prefix="Q: ", document_prefix="D: ")
+    plain = LocalRAGEngine(embedding_model_key="plain-embed", cache_file=tmp_path / "p.npz")
+    rag = LocalRAGEngine(embedding_model_key="doc-embed", cache_file=tmp_path / "i.npz")
+    assert plain.document_prefix() == "" and rag.document_prefix() == "D: "
+    # 資料の前置きの無いモデルは、今までと同じ同一性（索引を作り直さない）
+    assert ":document_prefix" not in plain._get_embedding_identity()
+    assert plain._get_embedding_identity().replace("plain-embed", "doc-embed") != rag._get_embedding_identity()
+
+    seen = []
+    monkeypatch.setattr(rag, "get_embedding", lambda text: seen.append(text) or np.ones(2, dtype=np.float32))
+    rag.index_roots([tmp_path / "docs"], force_rebuild=True)
+    assert seen and all(text.startswith("D: ") for text in seen)
+
+
+def test_tokenizer_file_replaces_the_gguf_tokenizer(tmp_path, catalog, monkeypatch):
+    tokenizers = pytest.importorskip("tokenizers")
+    from neuracpu import rag_engine
+
+    vocab = {"[UNK]": 0, "<s>": 1, "</s>": 2, "電気": 3, "を": 4, "消して": 5}
+    tok = tokenizers.Tokenizer(tokenizers.models.WordLevel(vocab, unk_token="[UNK]"))
+    tok.pre_tokenizer = tokenizers.pre_tokenizers.Whitespace()
+    tok.post_processor = tokenizers.processors.TemplateProcessing(
+        single="<s> $A </s>", special_tokens=[("<s>", 1), ("</s>", 2)])
+    tok.save(str(tmp_path / "tokenizer.json"))
+    (tmp_path / "e.gguf").write_bytes(b"x")
+    model_manager.register_model("tok-embed", path=str(tmp_path / "e.gguf"), is_embedding=True,
+                                 tokenizer={"path": str(tmp_path / "tokenizer.json")})
+    assert model_manager.get_tokenizer_path("tok-embed") == tmp_path / "tokenizer.json"
+    assert model_manager.get_tokenizer_path("bge-m3") is None
+
+    class FakeLlama:
+        def __init__(self, **kwargs):
+            pass
+
+        def tokenize(self, text, add_bos=True, special=False):
+            return [99]
+
+    monkeypatch.setattr(rag_engine, "Llama", FakeLlama)
+    rag = rag_engine.LocalRAGEngine(embedding_model_key="tok-embed", cache_file=tmp_path / "i.npz")
+    assert ":tokenizer=" in rag._get_embedding_identity()
+    model = rag._init_embedder()
+    assert model.tokenize("電気 を 消して".encode("utf-8")) == [1, 3, 4, 5, 2]

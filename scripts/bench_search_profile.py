@@ -78,6 +78,38 @@ CANDIDATE_EMBEDDINGS = {
     },
 }
 
+# ruri-v3（cl-nagoya、日本語専用、Apache-2.0）。GGUF は第三者の変換（取得元にライセンスの表記なし）で、
+# 区切り方を WordPiece として持つため、元のモデルの tokenizer.json で区切る（3つの大きさで同じファイル）。
+# 元の tokenizer で区切ると、モデルの説明の類似度の例と 0.002 以内で合う（2026-12-19 に確認）
+RURI_TOKENIZER = {
+    "repo_id": "cl-nagoya/ruri-v3-130m",
+    "filename": "tokenizer.json",
+    "revision": "e3114c6ee10dbab8b4b235fbc6dcf9dd4d5ac1a6",
+    "sha256": "0a94ac9a0a02c067bdef25b72ae9f4ee33f48f552e55988d444f6d25eeb1d062",
+    "size": 6724873,
+}
+for _size, _revision, _sha256, _bytes in (
+    ("70m", "1d518cd5bbfe7423f3d36a3f6b26f8ce59df5bdd",
+     "ec58ad8676d448e91762ca04e08e6df4376221f2661f453d70fa83485b1672f9", 76860704),
+    ("130m", "693d3a26a97d5b24e3afc8524a2a36c76f32f078",
+     "f4662343893ce96e75909f77f71b0ee3b0dc5dda66b4dc87c9652e6e213b2439", 142912384),
+    ("310m", "501804dbdf7e69579ba7876468d9c0e17d209d07",
+     "d3b42af9d13bef1f7c3fac192bf016223728642e97c40488fd7f0a5db0a779f3", 336846816),
+):
+    CANDIDATE_EMBEDDINGS[f"ruri-v3-{_size}"] = {
+        "repo_id": f"keisuke-miyako/ruri-v3-{_size}-gguf-q8_0",
+        "filename": f"ruri-v3-{_size}-Q8_0.gguf",
+        "revision": _revision,
+        "sha256": _sha256,
+        "size": _bytes,
+        "is_embedding": True,
+        "base_model": f"cl-nagoya/ruri-v3-{_size}",
+        "base_license": "apache-2.0",
+        "tokenizer": RURI_TOKENIZER,
+        "query_prefix": "検索クエリ: ",
+        "document_prefix": "検索文書: ",
+    }
+
 
 @dataclass(frozen=True)
 class Thresholds:
@@ -102,10 +134,11 @@ def frange(start: float, stop: float, step: float) -> list[float]:
     return [round(start + i * step, 4) for i in range(count + 1)]
 
 
+# 類似度の尺度はモデルで違う（ruri-v3 は関係のない文どうしでも 0.7 前後）。どのモデルでも選べる幅にしている
 GRID = {
-    "min_dense": frange(0.40, 0.64, 0.02),
+    "min_dense": frange(0.40, 0.92, 0.02),
     "min_sparse": frange(5.0, 16.0, 1.0),
-    "strong_dense": frange(0.55, 0.75, 0.01),
+    "strong_dense": frange(0.55, 0.95, 0.01),
 }
 
 

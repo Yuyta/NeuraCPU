@@ -34,6 +34,9 @@ class FakeRAG:
     def query_prefix(self):
         return ""
 
+    def document_prefix(self):
+        return ""
+
     def refresh_if_changed(self, roots, interval_seconds=30):
         pass
 

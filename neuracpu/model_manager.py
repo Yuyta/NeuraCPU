@@ -16,6 +16,9 @@ NeuraCPU モデルマネージャー (Model Manager)
 - `load_options`: バックエンドへ渡す読み込み設定の上書き（llama.cpp なら `n_batch`, `chat_format` など）。
 - `generation`: 生成時の設定の上書き（例: `{"temperature": 0.7, "top_p": 0.8}`）。
 - `server_url`, `server_model`: `openai-compatible` バックエンドで使うローカルサーバーとモデル名。
+- `query_prefix`, `document_prefix`（埋め込みモデル）: 質問と資料の埋め込みの前に付ける文（例: ruri-v3 の「検索クエリ: 」「検索文書: 」）。
+- `tokenizer`（埋め込みモデル）: llama.cpp の代わりに使う Hugging Face の tokenizer.json。`repo_id` + `filename`（+ `revision`、
+  `sha256`、`size`）か `path` の辞書。GGUF の区切り方が元のモデルと違う時に使う（`uv sync --extra rerank` で入る tokenizers が要る）。
 
 版とライセンス（組み込みのモデルは必ず書く。catalog.json では任意）:
 - `revision`: 取得する Hugging Face のコミット。書けば取得元が後で更新されても同じファイルを取る。
@@ -173,6 +176,31 @@ def check_model_file(info: Dict[str, Any], path: Path) -> Optional[str]:
     if info.get("sha256") and file_sha256(path) != str(info["sha256"]).lower():
         return "SHA-256 が違います"
     return None
+
+
+def get_tokenizer_path(model_key: str, auto_download: bool = True) -> Optional[Path]:
+    """一覧の `tokenizer` が指す tokenizer.json の場所。書いていなければ None（llama.cpp の区切り方を使う）。
+
+    取得先は models/tokenizers/<repo_id>/。同じ tokenizer を使うモデルどうしで1つを共有する。
+    """
+    info = (MODEL_CATALOG.get(model_key) or {}).get("tokenizer")
+    if not info:
+        return None
+    if info.get("path"):
+        return Path(info["path"]).expanduser()
+    folder = MODELS_DIR / "tokenizers" / str(info["repo_id"]).replace("/", "--")
+    local_path = folder / info["filename"]
+    if not local_path.exists():
+        if not auto_download:
+            raise FileNotFoundError(f"モデル '{model_key}' の tokenizer が見つかりません。")
+        print(f"[ModelManager] モデル '{model_key}' の tokenizer を取得中 ({info['repo_id']}/{info['filename']})...")
+        hf_hub_download(repo_id=info["repo_id"], filename=info["filename"],
+                        revision=info.get("revision"), local_dir=folder)
+    problem = check_model_file(info, local_path)
+    if problem:
+        local_path.unlink(missing_ok=True)
+        raise RuntimeError(f"モデル '{model_key}' の tokenizer が一覧と合いません（{problem}）。消しました")
+    return local_path
 
 
 def get_model_path(model_key: str, auto_download: bool = True) -> Path:

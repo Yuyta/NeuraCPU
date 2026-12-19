@@ -76,6 +76,7 @@ NeuraCPU/
 │   ├── bench_answer_styles.py   答え方（指示と根拠）と LLM の比較
 │   ├── download_models.py    モデルを先に取得
 │   └── make_diagrams.py
+├── design/                 設計案と比較の記録（埋め込みモデルの比較、/embed の追加モデル、/verify）
 ├── docs/                   組み込みの検索対象（例の資料）と評価用 JSONL
 ├── tests/                  pytest
 ├── models/                 GGUF などのモデル（中身は Git 管理外）
@@ -359,7 +360,7 @@ uv run --project <NeuraCPU の場所> --no-sync python -X utf8 -m neuracpu ollam
 - 版を上げる時は、新しい版の `revision`・`sha256`・`size` を書き換え、[7](#7-評価と計測) の評価で前の版と比べる。埋め込みモデルのファイルが変わると、索引は作り直しになる（埋め込みの同一性にファイルの大きさと更新時刻が入る）。
 - `catalog.json` の項目では、これらは任意。書いた項目だけ確かめる。
 
-この PC だけで別のモデルを試す時は、コードを変えずに `models/catalog.json`（Git 管理外）へ同じ形の項目を書きます。キーは `repo_id`＋`filename`（取得する GGUF）か `path`（手元の GGUF）、任意で `backend`、`load_options`（llama.cpp の読み込み設定の上書き。`n_gpu_layers` は常に 0）、`generation`（温度などの生成設定の上書き）、`server_url`・`server_model`（`openai-compatible` 用）です。埋め込みモデルには `query_prefix`（質問の埋め込みの前にだけ付ける指示。Qwen3-Embedding のように質問と資料で書き方を変えるモデル用）も書けます。
+この PC だけで別のモデルを試す時は、コードを変えずに `models/catalog.json`（Git 管理外）へ同じ形の項目を書きます。キーは `repo_id`＋`filename`（取得する GGUF）か `path`（手元の GGUF）、任意で `backend`、`load_options`（llama.cpp の読み込み設定の上書き。`n_gpu_layers` は常に 0）、`generation`（温度などの生成設定の上書き）、`server_url`・`server_model`（`openai-compatible` 用）です。埋め込みモデルには `query_prefix`（質問の埋め込みの前にだけ付ける指示。Qwen3-Embedding のように質問と資料で書き方を変えるモデル用）と `document_prefix`（資料のチャンクと Web の記事の冒頭の前に付ける文。ruri-v3 の「検索文書: 」など）も書けます。`tokenizer` に Hugging Face の tokenizer.json（`repo_id`＋`filename`＋任意で `revision`・`sha256`・`size`、または `path`）を書くと、llama.cpp の代わりにそれで区切ります。変換した GGUF の区切り方が元のモデルと違う時に使います（tokenizers が要ります。`uv sync --extra rerank` で入ります）。`document_prefix` と `tokenizer` は埋め込みの同一性に入り、変えると索引を作り直します。書かないモデル（bge-m3）の同一性は変わりません。
 
 ```json
 {
@@ -475,6 +476,7 @@ class SummaryTask(Task):
 | 「答えなし」を reranker で決める | 同じ話題で答えのない質問を多く含む組で、空になるのが 13/40 → 30/40、答えを見つけるのが 26/38 → 28/38（`-3.0`、確認用の半分でも 6/20 → 14/20 と 12/19 → 14/19）。別のアプリの資料では変わらない（42/46 と 8/8）。検索は約 0.1 秒 → 0.9 秒 | プロファイルの `min_rerank` で選べるようにし、既定は使わない |
 | 埋め込みの読む量 | 128 トークンでは長いチャンクの後半を読んでいなかった | 1024 トークン |
 | 埋め込みモデル・LLM | 候補は当たりが同じか 1〜2 問の差で、遅い | BGE-M3 Q4_K_M と Qwen2.5-3B のまま |
+| 日本語の埋め込みモデル（ruri-v3 70m・130m・310m） | 資料の検索は良くならず、「答えなし」の判定は悪い（確認用 39 問で 24 → 19〜21）。Web の関係の判定は良く（雑談 40 で空になるのが 16 → 29〜31）、短い発言の分類は同じくらい。130m は短い文が約 2.5 倍速く、メモリは約半分。類似度の尺度が違い、しきい値は測り直しが要る（[design/embedding_models.md](design/embedding_models.md)） | 既定は BGE-M3 のまま。一覧の `tokenizer`・`document_prefix` で選べるようにした |
 | CLI の指示 | 短い指示にしても正解は増えず、引用 ID がなくなる | 変えない |
 | 根拠の選び方 | 12 通りの案を測り、既定の 700 字では今の方法で上限 | 変えない |
 | 箇所の見出し | 複数の節にまたがる箇所では、先頭の見出しは半分以上が違う節だった（2つの資料で30/69）。質問と一番重なる節を選ぶと 69/69 | 質問と重なる節の見出しを返す |
@@ -498,6 +500,7 @@ uv run python scripts/bench_qa.py --output bench_qa.json --qa-file <質問.json>
 uv run python scripts/bench_answer_styles.py --models neuracpu-qwen2.5-3b --styles search,search-all,search-cliprompt,cli,cli-shortprompt
 # 埋め込みモデルの比較（候補は bench_search_profile.py の CANDIDATE_EMBEDDINGS。無ければ取得する）
 uv run python scripts/bench_search_profile.py --embedding-model bge-m3-q8 --chunks 250:60,700:100 --output data/bench/embed_bge-m3-q8.json
+uv run python scripts/bench_search_profile.py --embedding-model ruri-v3-130m --chunks 250:60 --output data/bench/embed_ruri-v3-130m.json
 ```
 
 ## 8. 設計の判断
