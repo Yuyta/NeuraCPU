@@ -152,6 +152,7 @@ NeuraCPU/
   - `weather` と `exchange` は、自分への質問なら、その答えだけを返す。天気や為替の質問に、記事は答えにならないため。
   - 相手に負担をかけないため、間隔（はてなは `robots.txt` の指定の 5 秒、Wikipedia と Frankfurter は 1 秒、気象庁は 0.2 秒）・キャッシュ（Wikipedia 以外は 10〜30 分、気象庁の地域の表は 7 日）・止められた時の 120 秒の休みを、検索先ごとに持つ。
 - **埋め込み**: `POST /embed` は、検索用に読み込んだモデルで文の埋め込みを返す。検索と同じ鍵を1文ごとに取るので、まとめて頼まれている間も検索は1文の計算だけを待って進む。
+- **主張の確かめ**: `--verifier` で起動した時だけ、`POST /verify` が、主張ごとに根拠から言えるかの点数を返す（多言語の NLI モデル、[design/verify_api.md](design/verify_api.md)）。根拠に書いていない付け足しと関係のない文は見つけるが、数の取り違え・否定・主語や役割の入れ替えはよく見逃す。検索と同じ鍵を主張ごとに取る。
 - 表のセルの区切りを残す読み取り（`NEURACPU_TABLE_CELLS=1`）は、根拠に答えを含む割合が下がった（24/26 → 23/26）ので既定では使わない。
 
 ### 3.7 プロジェクト解析とコード適用
@@ -242,7 +243,7 @@ uv run python main.py [オプション]
 呼び出し側は NeuraCPU の場所だけを知り、作業フォルダを NeuraCPU にして次の形で起動します。`.venv` の場所や NeuraCPU の中のファイルは知らなくてよい形です。
 
 ```powershell
-uv run --project <NeuraCPU の場所> --no-sync python -X utf8 -m neuracpu serve --port 18765 --instance <使う側の名前> [--profile <設定.toml>] [--owner-pid <使う側の PID>] --source <資料> [--source ...]
+uv run --project <NeuraCPU の場所> --no-sync python -X utf8 -m neuracpu serve --port 18765 --instance <使う側の名前> [--profile <設定.toml>] [--verifier mdeberta-nli] [--owner-pid <使う側の PID>] --source <資料> [--source ...]
 ```
 
 - `--no-sync`: 起動の時に依存の入れ直しやネットワークへの接続をしない。`-X utf8`: 記録と文書の読み取りを UTF-8 にする（serve 自身も標準出力・標準エラーを UTF-8 にする）
@@ -257,6 +258,7 @@ uv run --project <NeuraCPU の場所> --no-sync python -X utf8 -m neuracpu serve
 | `--instance` | `default`。小文字の英数字・`_`・`-` の40文字まで（先頭は英数字）。索引のフォルダ名に使う |
 | `--data-dir` | NeuraCPU の `data/`（Git 管理外）。索引は `<data-dir>/search/<instance>/index.<設定の ID>.npz` |
 | `--profile` | なし（省略時は現行の既定値） |
+| `--verifier` | なし。`mdeberta-nli` を書くと `POST /verify` を使える（1.3 から）。`uv sync --extra rerank` と、初回の約 339 MB の取得が要る（取得と読み込みは `/health` に答える前）。約 600〜850 MB のメモリを余分に使う。読み込めなければ `/verify` だけ使えず、検索は続ける |
 | `--owner-pid` | なし。指定するとそのプロセスが終わった時に止まる |
 | `--port` | `18765` |
 | `--threads` | `4`（埋め込みのスレッド数） |
@@ -267,7 +269,7 @@ uv run --project <NeuraCPU の場所> --no-sync python -X utf8 -m neuracpu serve
 |---|---|---:|
 | プロファイルの値が正しくない | `... error: 検索プロファイルを読み込めません: <理由>` | 2 |
 | `--instance` の名前が正しくない | `... error: --instance は小文字の英数字・_・- の40文字までに...` | 2 |
-| 依存が入っていない（`uv sync` 前。`--no-sync` だと uv が空の `.venv` を作ってから失敗する） | `[neuracpu] error: NeuraCPU の依存が入っていません（<モジュール>）。NeuraCPU のフォルダで uv sync を実行してください`。`min_rerank` を使うのに reranker の依存がない時は、コマンドが `uv sync --extra rerank` になる | 3 |
+| 依存が入っていない（`uv sync` 前。`--no-sync` だと uv が空の `.venv` を作ってから失敗する） | `[neuracpu] error: NeuraCPU の依存が入っていません（<モジュール>）。NeuraCPU のフォルダで uv sync を実行してください`。`min_rerank` か `--verifier` を使うのに依存がない時は、コマンドが `uv sync --extra rerank` になる | 3 |
 | NeuraCPU が古く `serve` がない（2026-12-07 より前） | `No module named neuracpu.__main__; 'neuracpu' is a package and cannot be directly executed` | 1 |
 | コマンドの打ち間違い | `python -m neuracpu: error: 不明なコマンド '<名前>'（serve / ollama-register）` | 2 |
 
@@ -300,7 +302,7 @@ uv run --project <NeuraCPU の場所> --no-sync python -X utf8 -m neuracpu ollam
 
 `serve` の索引は、プロファイルの有無にかかわらず `<data-dir>/search/<instance>/index.<設定の ID>.npz` に置きます。検索結果の根拠文字数は起動設定ではなく、`POST /search` の `max_chars`（省略時700）で要求ごとに指定します。
 
-- `GET /health` → `{"ok": true, "api": "1.2", "features": ["profile", "serve", "heading", "rerank", "web_sources", "combine", "embed", "web_score"], "profile": "<id>", "embedding_id": "bge-m3-<12桁>", "chunks": 25, "sources": ["manual.html"], "web": "wikipedia", "web_sources": ["weather", "exchange", "wikipedia", "hatena"], "index_seconds": 3.1}`
+- `GET /health` → `{"ok": true, "api": "1.3", "features": ["profile", "serve", "heading", "rerank", "web_sources", "combine", "embed", "web_score", "verify"], "profile": "<id>", "embedding_id": "bge-m3-<12桁>", "verifier_id": "mdeberta-nli-<12桁>", "chunks": 25, "sources": ["manual.html"], "web": "wikipedia", "web_sources": ["weather", "exchange", "wikipedia", "hatena"], "index_seconds": 3.1}`
   - `api`: HTTP の約束の版。major（`1`）は互換性のない変更の時だけ上げる。使う側は major が違えば使わない。`api` がない古いサーバーは `1.0` とみなす
   - `features`: この NeuraCPU で使える機能。使う側は、使う前にここに名前があるかを見る
     - `profile`: `--profile` を受け付ける。`serve`: `python -m neuracpu serve` で起動できる
@@ -309,7 +311,9 @@ uv run --project <NeuraCPU の場所> --no-sync python -X utf8 -m neuracpu ollam
     - `web_sources`（1.2 から）: Web の検索で `web_sources` を受け付ける。選べる名前は `/health` の `web_sources`
     - `combine`（1.2 から）: `kind` に `"combine"` を使える。ない版に送ると `local` として扱われるので、先に確かめる
     - `embed`（1.2 から）: `POST /embed` が使える。`web_score`（1.2 から）: Web の検索で `min_dense` が使える。この2つは、埋め込みモデルが手元にない時や読み込めない時は入らない
+    - `verify`（1.3 から）: `POST /verify` が使える。`--verifier` で起動し、判定モデルを読み込めた時だけ入る
   - `embedding_id`（1.2 から）: 埋め込みを作るモデルの ID。モデルのファイル（場所・大きさ・更新時刻）か、埋め込みの読む量の上限が変わると変わる。使えなければ空
+  - `verifier_id`（1.3 から）: 判定モデルの ID（取得するファイルの SHA-256 から作る）。変わったら点数の尺度が変わるので、使う側はしきい値を測り直す。使えなければ空
   - `profile`: 実際に使っている検索設定の ID。プロファイル省略時も既定値から作る。値が同じなら設定も同じ
 - `POST /search`
   - 要求: `{"kind": "local" | "web" | "combine", "query": "...", "max_chars": 700, "top_k": 3}`（`query` は 500 字まで、`max_chars` は 200〜4000、`top_k` は 1〜8 でローカルだけ、本文は 64 KB まで）
@@ -329,6 +333,15 @@ uv run --project <NeuraCPU の場所> --no-sync python -X utf8 -m neuracpu ollam
   - 応答: `{"ok": true, "embedding_id": "bge-m3-<12桁>", "dimensions": 1024, "vectors": [[...], ...], "ms": 46.0}`。`vectors` は `texts` と同じ順で、長さ1に正規化してある（内積がコサイン類似度になる）
   - 埋め込みを保存する時は `embedding_id` も保存し、`/health` か `/embed` の値と違えば作り直す。文はそのままモデルに渡す（モデル一覧の `query_prefix` は付けない）
   - 失敗した時は `/search` と同じ形。モデルが手元にない時も、取得しに行かずに断る
+- `POST /verify`（1.3 から、`features` に `verify` がある時だけ）: 主張が根拠から言えるかの点数
+  - 要求: `{"claims": ["...", ...], "evidence": ["...", ...]}`（`claims` は 16 文・1文 500 字まで、`evidence` は 8 件・合わせて 4000 字まで、本文は 128 KB まで。`evidence` は1つの文字でもよい）。上限を超えた時や空の文がある時は、切り詰めずに `ok: false` で断る
+  - 応答: `{"ok": true, "verifier_id": "mdeberta-nli-<12桁>", "results": [{"supported": 0.91, "contradicted": 0.03, "evidence_index": 1}, ...], "ms": 180.0}`。`results` は `claims` と同じ順
+    - `supported`: 根拠の箇所のうち、主張を含意する確率が一番高いものの値。`evidence_index` はその根拠の番号（0 から）。`contradicted`: 矛盾の確率の一番高い値（別の根拠のこともある）
+    - 長い根拠は、モデルの読む量（512 トークン）に収まるよう文の切れ目で分けて採点する
+  - しきい値は返さない。目安は、根拠にない付け足しを外すなら `supported` が `0.3` 未満（架空の 60 組で、正しい言い換えは全部残り、付け足しと関係のない文は全部外れた。数の違いは 3/10、否定は 2/10、役割の入れ替えは 8/10 が残った。[design/verify_api.md](design/verify_api.md) の 5.1）。数は使う側が事実と照らす
+  - `contradicted` は当てにしない（JNLI で矛盾を見つけたのは 12.5%）
+  - 速さは主張1文・根拠2件で約 0.2 秒（2 スレッド）。主張の数と根拠の箇所の数に比例する
+  - 失敗した時は `/search` と同じ形。`--verifier` なしで起動した時や読み込めなかった時も `ok: false`
 
 ### 4.4 環境変数
 
@@ -374,6 +387,8 @@ uv run --project <NeuraCPU の場所> --no-sync python -X utf8 -m neuracpu ollam
 ```
 
 全員に配るモデルは `BUILTIN_MODELS` に足します。新しいモデルを既定にする前に、[7](#7-評価と計測) の評価で今のモデルと比べてください。
+
+判定モデル（`--verifier mdeberta-nli`）は `MoritzLaurer/mDeBERTa-v3-base-xnli-multilingual-nli-2mil7` の ONNX INT8（約 339 MB）と tokenizer.json・config.json を、版 `b5113eb` と SHA-256 に固定して `models/verifier/` に取得します。MIT ライセンスです。
 
 reranker は `onnx-community/bge-reranker-v2-m3-ONNX` の INT8（約 571 MB）または q4f16 を、版 `6f5ff65` に固定して `models/reranker/` に取得します。取得元のリポジトリにライセンスの表記はなく、元のモデル `BAAI/bge-reranker-v2-m3` は Apache-2.0 です。BitNet.cpp は別にビルドし、I2_S のモデルを用意します（[Microsoft BitNet](https://github.com/microsoft/BitNet)）。
 

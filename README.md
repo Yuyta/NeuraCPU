@@ -97,6 +97,7 @@ uv run --project <NeuraCPU folder> --no-sync python -X utf8 -m neuracpu serve --
 
 - `--profile <file.toml>` sets chunking and relevance thresholds per collection (example: `docs/search_profile.example.toml`). Without it the defaults are used. Setting `min_rerank` (about `-3.0`) lets the optional reranker decide whether the documents contain an answer: far fewer false matches, at the cost of about 840 MB of RAM and 0.8 s per search (needs `uv sync --extra rerank`; downloads about 571 MB on first use).
 - The index is stored in `<data-dir>/search/<instance>/index.<profile id>.npz` (`--data-dir` defaults to `data/`, ignored by Git), so callers never name index files.
+- `--verifier mdeberta-nli` enables `POST /verify` (needs `uv sync --extra rerank`; downloads about 339 MB on first use, MIT license; uses about 600–850 MB more RAM). Without it nothing is loaded.
 - `--owner-pid <pid>` stops the server about 2 seconds after the caller exits. On Windows, stop it with the whole process tree (`taskkill /PID <uv pid> /T /F`).
 
 Register a catalog model with Ollama under a logical name (no download; prints one JSON line):
@@ -105,10 +106,11 @@ Register a catalog model with Ollama under a logical name (no download; prints o
 uv run --project <NeuraCPU folder> --no-sync python -X utf8 -m neuracpu ollama-register --model qwen-3b --name neuracpu-qwen2.5-3b
 ```
 
-- `GET /health` -> `{"ok": true, "api": "1.2", "features": ["profile", "serve", "heading", "rerank", "web_sources", "embed", "web_score"], "profile": "<id>", "embedding_id": "<id>", "chunks": 25, "sources": [...], "web": "wikipedia", "web_sources": ["weather", "exchange", "wikipedia", "hatena"], "index_seconds": 3.1}`
+- `GET /health` -> `{"ok": true, "api": "1.3", "features": ["profile", "serve", "heading", "rerank", "web_sources", "combine", "embed", "web_score", "verify"], "profile": "<id>", "embedding_id": "<id>", "verifier_id": "<id>", "chunks": 25, "sources": [...], "web": "wikipedia", "web_sources": ["weather", "exchange", "wikipedia", "hatena"], "index_seconds": 3.1}`
 - `POST /search {"kind": "local" | "web", "query": "...", "max_chars": 700, "top_k": 3}` -> `{"ok": true, "provider": "local", "results": [{"title", "source", "locator", "url", "text"}], "ms": 12.3}`. Local results also carry scores and the nearest `heading` / `heading_id`. For `"web"`, an optional `min_dense` (about `0.55` for Wikipedia) drops articles that are far from the question.
 - For `"web"`, an optional `"web_sources": ["weather", "exchange", "wikipedia", "hatena"]` searches several sources without an API key: Japanese weather forecasts (JMA), daily exchange rates (Frankfurter), Wikipedia and Japanese news/blog articles (Hatena Bookmark). Sources that could not answer are listed in `skipped` with the reason. Without it, Web search works as before. See SPEC.md for the terms and limits of each source.
 - `POST /embed {"texts": ["...", ...]}` -> `{"ok": true, "embedding_id": "<id>", "dimensions": 1024, "vectors": [[...], ...], "ms": 46.0}` (up to 64 texts of 1000 characters, normalized vectors). Store `embedding_id` with saved vectors and rebuild them when it changes.
+- `POST /verify {"claims": ["...", ...], "evidence": ["...", ...]}` -> `{"ok": true, "verifier_id": "<id>", "results": [{"supported": 0.91, "contradicted": 0.03, "evidence_index": 1}, ...]}` (only when `verify` is in `features`; up to 16 claims and 8 evidence passages of 4000 characters in total). It scores whether each claim follows from the evidence. It reliably flags claims that add things the evidence does not say, but often misses wrong numbers, negations and swapped roles, so check numbers yourself. See SPEC.md §4.3.
 
 ## Repository layout
 
