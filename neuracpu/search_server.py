@@ -18,8 +18,10 @@ POST /search {"kind": "local" | "web", "query": "...", "max_chars": 700}
 POST /search {"kind": "combine", "query": "...", "max_chars": 900, "web_sources": ["wikipedia", "hatena"]}
   -> 手元の資料と Web をまとめた results（古い順。kind・date・provider 付き）と conflicts（数の食い違い）
 POST /embed {"texts": ["...", ...]} -> {"ok": true, "embedding_id": "<id>", "vectors": [[...], ...]}
-GET /health -> {"ok": true, "api": "1.2", "features": ["profile", "serve", "heading", "rerank", "web_sources", "combine", "embed", "web_score"],
-                "profile": "<id>", "embedding_id": "<id>", "chunks": 25, "web": "wikipedia"}
+POST /verify {"claims": ["...", ...], "evidence": ["...", ...]}（--verifier で起動した時だけ）
+  -> {"ok": true, "verifier_id": "<id>", "results": [{"supported": 0.91, "contradicted": 0.03, "evidence_index": 1}, ...]}
+GET /health -> {"ok": true, "api": "1.3", "features": ["profile", "serve", "heading", "rerank", "web_sources", "combine", "embed", "web_score", "verify"],
+                "profile": "<id>", "embedding_id": "<id>", "verifier_id": "<id>", "chunks": 25, "web": "wikipedia"}
 """
 
 from __future__ import annotations
@@ -49,7 +51,8 @@ from .web_sources import default_web, requested_sources, source_names, WebSource
 # 1.0: /health と /search。1.1: /health に api・features・profile を追加
 # 1.2: POST /embed、/health の embedding_id、手元の資料の結果の heading・heading_id、
 #      Web の検索の min_dense・dense と web_sources、プロファイルの min_rerank を追加
-API_VERSION = "1.2"
+# 1.3: POST /verify と /health の verifier_id を追加（serve --verifier の時だけ）
+API_VERSION = "1.3"
 # /health で知らせる、この NeuraCPU で使える機能。
 # profile: --profile を受け付ける。serve: python -m neuracpu serve（--instance・--data-dir）で起動できる
 # heading: 手元の資料の結果に見出し（heading・heading_id）が付く
@@ -60,6 +63,10 @@ FEATURES = ("profile", "serve", "heading", "rerank", "web_sources", "combine")
 # 埋め込みモデルが使える時だけ足す機能。
 # embed: POST /embed。web_score: Web の検索で min_dense を受け付け、質問との近さ（dense）を返す
 EMBEDDING_FEATURES = ("embed", "web_score")
+# 判定モデル（serve --verifier）を読み込めた時だけ足す機能。verify: POST /verify
+VERIFY_FEATURES = ("verify",)
+# --verifier で選べる名前（nli_verifier.MODELS と同じ。起動の引数を読む時に重い依存を読まないよう、ここにも書く）
+VERIFIER_KEYS = ("mdeberta-nli",)
 # Web の記事の、質問との近さを測る範囲（題名と、本文の冒頭のこの字数）。冒頭は何の記事かの説明が多く、
 # 題名だけや、質問と語が重なる段落で測るより、関係のない記事と分かれた（SPEC.md「7.2」）
 WEB_LEAD_CHARS = 300
@@ -72,6 +79,13 @@ EMBED_MAX_TEXTS = 64
 EMBED_MAX_CHARS = 1000
 SEARCH_MAX_BYTES = 64_000
 EMBED_MAX_BYTES = 1_000_000
+# POST /verify の上限。主張1文ごとに根拠の箇所の数だけモデルを動かす（1組 約 0.1 秒）ので、
+# 1回の要求で数秒に収まる量にする。超えた時は切り詰めずに断る
+VERIFY_MAX_CLAIMS = 16
+VERIFY_MAX_CLAIM_CHARS = 500
+VERIFY_MAX_EVIDENCE = 8
+VERIFY_MAX_EVIDENCE_CHARS = 4000
+VERIFY_MAX_BYTES = 128_000
 
 
 def embed_texts(request: Dict) -> List[str]:
@@ -87,6 +101,31 @@ def embed_texts(request: Dict) -> List[str]:
         if len(text) > EMBED_MAX_CHARS:
             raise ValueError(f"texts[{index}] は {EMBED_MAX_CHARS} 字までです（{len(text)} 字）")
     return texts
+
+
+def verify_request(request: Dict) -> tuple[List[str], List[str]]:
+    """POST /verify の要求を確かめて、主張と根拠の並びを返す。上限を超えた時は切り詰めずに断る"""
+    claims, evidence = request.get("claims"), request.get("evidence")
+    if isinstance(evidence, str):
+        evidence = [evidence]
+    if not isinstance(claims, list) or not claims:
+        raise ValueError("claims に1つ以上の文を並べてください")
+    if not isinstance(evidence, list) or not evidence:
+        raise ValueError("evidence に1つ以上の根拠を並べてください")
+    if len(claims) > VERIFY_MAX_CLAIMS:
+        raise ValueError(f"claims は1回 {VERIFY_MAX_CLAIMS} 件までです（{len(claims)} 件）")
+    if len(evidence) > VERIFY_MAX_EVIDENCE:
+        raise ValueError(f"evidence は1回 {VERIFY_MAX_EVIDENCE} 件までです（{len(evidence)} 件）")
+    for name, items, limit in (("claims", claims, VERIFY_MAX_CLAIM_CHARS), ("evidence", evidence, None)):
+        for index, text in enumerate(items):
+            if not isinstance(text, str) or not text.strip():
+                raise ValueError(f"{name}[{index}] が空か、文字ではありません")
+            if limit and len(text) > limit:
+                raise ValueError(f"{name}[{index}] は {limit} 字までです（{len(text)} 字）")
+    total = sum(len(text) for text in evidence)
+    if total > VERIFY_MAX_EVIDENCE_CHARS:
+        raise ValueError(f"evidence は合わせて {VERIFY_MAX_EVIDENCE_CHARS} 字までです（{total} 字）")
+    return claims, evidence
 
 
 class FairLock:
@@ -146,6 +185,7 @@ class Service:
         threads: int,
         profile: SearchProfile = DEFAULT_SEARCH_PROFILE,
         embedding_model_key: str = "bge-m3",
+        verifier_key: str | None = None,
     ):
         # 重い依存（numpy・llama-cpp-python）はここで読む。テストや他のアプリが関数だけを使えるように
         from . import document_sources
@@ -173,6 +213,7 @@ class Service:
         # 待ち時間を超えることがあった（2026-12-13）
         self.rag.warm_up()
         self.reranker = self._load_reranker(threads) if profile.min_rerank is not None else None
+        self.verifier = self._load_verifier(verifier_key, threads) if verifier_key else None
         self.web = default_web()
         self.web_sources = WebSources(self.web)
 
@@ -189,6 +230,30 @@ class Service:
         except Exception as error:
             print(f"[neuracpu] reranker を使えないため、類似度で判定します: {error}", flush=True)
             return None
+
+    @staticmethod
+    def _load_verifier(model_key: str, threads: int):
+        """準備完了の前に判定モデルを読み込む（なければ取得する）。失敗しても検索は続け、/verify だけ使えなくする"""
+        from .nli_verifier import NLIVerifier
+        from .paths import MODELS_DIR
+
+        try:
+            verifier = NLIVerifier(MODELS_DIR / "verifier", model_key=model_key, threads=min(threads, 2))
+            verifier.score("準備", ["準備"])
+            return verifier
+        except Exception as error:
+            print(f"[neuracpu] 判定モデルを使えないため、/verify は使えません: {error}", flush=True)
+            return None
+
+    def verify(self, claims: List[str], evidence: List[str]) -> Dict:
+        """主張ごとに、根拠から言えるかの点数。鍵は主張ごとに取り、待っている検索を長く止めない"""
+        if self.verifier is None:
+            raise RuntimeError("判定モデルが使えません（serve --verifier で起動してください）")
+        results = []
+        for claim in claims:
+            with self.lock:
+                results.append(self.verifier.score(claim, evidence))
+        return {"verifier_id": self.verifier.verifier_id, "results": results}
 
     def _has_answer(self, query: str, results: List[Dict]) -> bool:
         """見つかった箇所に答えがありそうか。reranker を使う時は、各箇所に点数（rerank）も付ける"""
@@ -308,14 +373,18 @@ class Service:
 def health_payload(service) -> Dict:
     """GET /health の応答。項目は足すだけにし、消したり意味を変えたりしない"""
     embedding_id = service.rag.embedding_id
+    verifier = getattr(service, "verifier", None)
     return {
         "ok": True,
         "api": API_VERSION,
-        "features": list(FEATURES + (EMBEDDING_FEATURES if embedding_id else ())),
+        "features": list(FEATURES + (EMBEDDING_FEATURES if embedding_id else ())
+                         + (VERIFY_FEATURES if verifier else ())),
         # 実際に使っている検索設定の ID（索引キャッシュの名前と同じ）。同じ値なら同じ設定
         "profile": service.profile.cache_id,
         # 埋め込みを作るモデルの ID。変わったら、使う側が保存した埋め込みは作り直す。使えなければ空
         "embedding_id": embedding_id,
+        # 判定モデルの ID。変わったら点数の尺度が変わるので、使う側はしきい値を測り直す。使えなければ空
+        "verifier_id": verifier.verifier_id if verifier else "",
         "chunks": len(service.rag.chunks),
         "sources": [p.name for p in service.sources],
         "web": service.web.name,
@@ -352,7 +421,25 @@ def make_handler(service: Service):
                 return self._search()
             if self.path == "/embed":
                 return self._embed()
+            if self.path == "/verify":
+                return self._verify()
             self._send(404, {"ok": False})
+
+        def _verify(self):
+            try:
+                length = int(self.headers.get("Content-Length", "0"))
+                if length > VERIFY_MAX_BYTES:
+                    raise ValueError(f"要求は {VERIFY_MAX_BYTES} バイトまでです（{length} バイト）")
+                request = self._read_json(VERIFY_MAX_BYTES)
+                if not isinstance(request, dict):
+                    raise ValueError('要求は {"claims": [...], "evidence": [...]} の形にしてください')
+                claims, evidence = verify_request(request)
+                started = time.perf_counter()
+                payload = service.verify(claims, evidence)
+                ms = round((time.perf_counter() - started) * 1000, 1)
+                self._send(200, {"ok": True, **payload, "ms": ms})
+            except Exception as error:  # /search・/embed と同じく、失敗の理由を返す
+                self._send(200, {"ok": False, "error": f"{type(error).__name__}: {error}"})
 
         def _embed(self):
             try:
@@ -450,6 +537,12 @@ def parse_args(argv=None):
         default=None,
         help="検索設定を記述したTOMLファイル（省略時は現行の既定値）",
     )
+    parser.add_argument(
+        "--verifier",
+        choices=VERIFIER_KEYS,
+        default=None,
+        help="POST /verify に使う判定モデル（初回に約 339 MB を取得。uv sync --extra rerank が必要）。省略時は読み込まない",
+    )
     parser.add_argument("--port", type=int, default=18765)
     parser.add_argument("--threads", type=int, default=4)
     parser.add_argument(
@@ -524,7 +617,7 @@ def main(argv=None):
     args = parse_args(argv)
     profile = args.search_profile
     needed = [(REQUIRED_MODULES, "uv sync")]
-    if profile.min_rerank is not None:
+    if profile.min_rerank is not None or args.verifier:
         needed.append((RERANK_MODULES, "uv sync --extra rerank"))
     for modules, command in needed:
         missing = missing_dependencies(modules=modules)
@@ -538,13 +631,14 @@ def main(argv=None):
             raise SystemExit(3)
     cache = index_cache_path(args)
     cache.parent.mkdir(parents=True, exist_ok=True)
-    service = Service([Path(s) for s in args.source], cache, args.threads, profile)
+    service = Service([Path(s) for s in args.source], cache, args.threads, profile, verifier_key=args.verifier)
     server = ThreadingHTTPServer(("127.0.0.1", args.port), make_handler(service))
     if args.owner_pid:
         watch_owner(args.owner_pid, server.shutdown)
     print(
         f"[neuracpu] ready on 127.0.0.1:{args.port} chunks={len(service.rag.chunks)} "
         f"web={service.web.name} instance={args.instance} profile={profile.cache_id} "
+        f"verifier={service.verifier.verifier_id if service.verifier else '-'} "
         f"cache={cache}",
         flush=True,
     )
