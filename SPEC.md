@@ -38,6 +38,7 @@ NeuraCPU は、**GPU を使わず CPU だけで動くローカル AI アシス�
 | 資料の探索・抽出 | `neuracpu/document_sources.py` | 対象ファイルの探索、PDF/Office/HTML などからの文字の抽出、登録した資料の保存 |
 | コードの分割 | `neuracpu/code_index.py` | Python は AST、他の言語は宣言で関数・クラス単位に分割し、参照する識別子を記録 |
 | reranker（任意） | `neuracpu/cpu_reranker.py` | ONNX の Cross-Encoder（BGE reranker v2 m3）で上位候補を採点 |
+| 主張の確かめ（任意） | `neuracpu/nli_verifier.py` | 主張が根拠から言えるかを、多言語の NLI（mDeBERTa、ONNX）で採点する（検索サーバーの `POST /verify`。`--verifier` で起動した時だけ読み込む） |
 | Web 検索 | `neuracpu/web_search.py` | Brave Search API と、公開 HTTPS ページの本文取得 |
 | 検索サーバー | `neuracpu/search_server.py`（起動は `python -m neuracpu serve`） | 他のアプリ向けに検索だけを HTTP で提供（LLM は使わない） |
 | 検索プロファイル | `neuracpu/search_profile.py` | 検索サーバーの設定の既定値、TOML の読み込みと検証、「答えなし」の判定 |
