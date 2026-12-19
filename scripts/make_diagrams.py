@@ -136,7 +136,7 @@ band(666, 100, "Data")
 # interface
 s.registry(X1, 188, W1, "entry", "CLI", "main.py · commands.py",
            [["/sources", "/model", "+ command"]])
-s.box(X2, 188, W2, BH, "entry", "HTTP Search API", ["neuracpu serve · :18765", "~no LLM, caller answers"],
+s.box(X2, 188, W2, BH, "entry", "HTTP Search API", ["neuracpu serve · :18765", "~/search /embed /verify · no LLM"],
       size=12, center=True)
 s.box(X3, 188, W3, BH, "entry", "Scripts", ["scripts/", "~benchmarks · evaluation"], size=12, center=True)
 
@@ -146,6 +146,9 @@ s.registry(X1, 308, W1, "orch", "Tasks", "tasks/ · chosen by prefix or match",
 s.box(X1, 428, W1, BH, "orch", "Session · toolkit", ["session.py: generate · history", "~router · evidence · prompts"],
       size=12, center=True)
 s.box(X2, 308, WC, BH, "cap", "Combine sources", ["synthesis.py · no LLM", "~links · dates · conflicts"],
+      size=12, center=True)
+WV = 200          # 主張の確かめ。右に、Scripts から検索へ向かう矢印の通り道を残す
+s.box(X3, 308, WV, BH, "cap", "Claim check (NLI)", ["nli_verifier.py · mDeBERTa", "~opt-in: serve --verifier"],
       size=12, center=True)
 s.parts.append(f'<rect x="{X2 - 8}" y="420" width="{X3 + W3 - X2 + 16}" height="88" rx="12" fill="none" '
                'stroke="#D4911A" stroke-width="1.2" stroke-dasharray="5 4"/>')
@@ -158,7 +161,7 @@ s.registry(X1, 542, W1, "orch", "LLM backends", "llm/ · same ChatModel interfac
            [["llama.cpp (default)", "bitnet"], ["openai-compatible", "+ backend"]])
 s.box(X2, 542, W2, BH, "note", "Local LLM server", ["Ollama · llama-server", "~optional · loopback only"],
       size=12, center=True, dashed=True)
-s.box(X3, 542, W3, BH, "orch", "Embeddings", ["BGE-M3 · llama.cpp", "~ONNX reranker optional"],
+s.box(X3, 542, W3, BH, "orch", "Embeddings", ["BGE-M3 (default) · llama.cpp", "~ONNX reranker optional"],
       size=12, center=True)
 
 # data
@@ -182,7 +185,8 @@ CX = X2 + WC / 2
 s.arrow([(MID[0], 266), (MID[0], 306)])                      # CLI -> tasks
 s.arrow([(CX, 260), (CX, 306)], "combine", CX + 8, 298)      # HTTP -> combine
 s.arrow([(X2 + W2 - 22, 260), (X2 + W2 - 22, 418)], "local / web", X2 + W2 - 14, 298)  # HTTP -> search
-s.arrow([(MID[2], 260), (MID[2], 418)])                      # scripts -> search
+s.arrow([(X3 + W3 - 16, 260), (X3 + W3 - 16, 418)])          # scripts -> search
+s.arrow([(642, 260), (642, 279), (X3 + 40, 279), (X3 + 40, 306)], "verify", X3 + 48, 298)  # HTTP -> claim check
 s.arrow([(X1 + W1, 344), (X2 - 2, 344)])                     # tasks (deep_qa) -> combine
 s.arrow([(CX, 380), (CX, 418)])                              # combine -> search
 s.arrow([(MID[0], 386), (MID[0], 426)])                      # tasks -> session
