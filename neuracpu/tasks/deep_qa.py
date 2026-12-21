@@ -23,8 +23,11 @@ LIMIT_SECONDS = 30.0
 RESERVE_SECONDS = 7.0
 # 締め切りを過ぎても、答えだけを書くためにこれだけは待つ（何も答えないよりよいため）
 GRACE_SECONDS = 5.0
-# 読ませる量を決める目安。1秒に読める資料の字数（CPU で測った、1字が約0.7トークン、毎秒約40トークンから）
+# 読ませる量を決める目安。1秒に読める資料の字数（指示や注意書きを読む時間も入れて、控えめにしてある）。
+# 30 秒に収まることを確かめた PC の値で、その PC を machine.py で測ると毎秒 68 トークンになる。
+# 他の PC では、測った速さに比例させる
 READ_CHARS_PER_SECOND = 50
+READ_TOKENS_PER_SECOND = 68
 WRITE_SECONDS = 8.0
 MIN_CHARS = 300
 MEMO_TOKENS = 260
@@ -72,10 +75,11 @@ def read_instructions(session: "AssistantSession") -> threading.Thread:
     return reader
 
 
-def readable_chars(started: float, limit: float = LIMIT_SECONDS) -> int:
+def readable_chars(started: float, limit: float = LIMIT_SECONDS, tokens_per_second: Optional[float] = None) -> int:
     """残り時間で読める資料の字数"""
+    speed = READ_CHARS_PER_SECOND * (tokens_per_second or READ_TOKENS_PER_SECOND) / READ_TOKENS_PER_SECOND
     left = started + limit - RESERVE_SECONDS - WRITE_SECONDS - time.time()
-    return max(MIN_CHARS, int(left * READ_CHARS_PER_SECOND))
+    return max(MIN_CHARS, int(left * speed))
 
 
 @register_task
@@ -119,7 +123,9 @@ class DeepQATask(Task):
         session.emit(f"[長考] {len(found['sources'])}件 / {time.time() - started:.1f}s{notes}")
         # 決着の付いた食い違いは資料から外してあるので、注意書きは両方の値を伝える時だけ渡す
         open_notes = [conflict["note"] for conflict in found["conflicts"] if conflict["use"] is None]
-        sources = shorten(question, found["sources"], readable_chars(started))
+        tuned = session.settings.tuned.get(session.model_name)
+        speed = tuned.read_tokens_per_second if tuned else None
+        sources = shorten(question, found["sources"], readable_chars(started, tokens_per_second=speed))
         answer = think(session, question, sources, open_notes, started)
         if answer is None:
             session.emit("[長考] 答えを書けませんでした。質問を分けるか、軽いモデルで試してください。")

@@ -521,6 +521,18 @@ RERANK_MODULES = ("onnxruntime", "tokenizers")
 OWNER_CHECK_SEC = 2.0
 
 
+def batch_threads(value: str) -> int:
+    """--batch-threads の値。auto なら、この PC の CPU の数から決める"""
+    if value == "auto":
+        from .machine import estimate
+
+        return estimate().batch_threads
+    count = int(value)
+    if count < 1:
+        raise argparse.ArgumentTypeError("1以上の数か auto にしてください")
+    return count
+
+
 def parse_args(argv=None):
     parser = argparse.ArgumentParser(
         prog="python -m neuracpu serve",
@@ -555,9 +567,9 @@ def parse_args(argv=None):
     parser.add_argument("--threads", type=int, default=4)
     parser.add_argument(
         "--batch-threads",
-        type=int,
+        type=batch_threads,
         default=None,
-        help="埋め込みの計算に使うスレッド数（省略時は全部の論理 CPU）。論理 CPU の 2/3 ほどにすると、速さをほぼ保って CPU 使用率が下がる",
+        help="埋め込みの計算に使うスレッド数（省略時は全部の論理 CPU）。auto は PC の論理 CPU の約 2/3 で、速さをほぼ保って CPU 使用率が下がる",
     )
     parser.add_argument(
         "--owner-pid",
@@ -566,8 +578,6 @@ def parse_args(argv=None):
         help="このプロセスが終わったら検索サーバーも止まる（使う側が落ちてもポートを掴み続けないため）",
     )
     args = parser.parse_args(argv)
-    if args.batch_threads is not None and args.batch_threads < 1:
-        parser.error("--batch-threads は1以上にしてください")
     if not INSTANCE_NAME.match(args.instance):
         parser.error("--instance は小文字の英数字・_・- の40文字までにしてください（先頭は英数字）")
     try:

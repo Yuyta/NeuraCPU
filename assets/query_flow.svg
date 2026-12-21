@@ -16,7 +16,8 @@
 <text x="205" y="158" font-size="12" fill="#374151">難しい質問</text>
 <text x="205" y="177" font-size="12" fill="#374151">→ 温度 0.25＋検算指示</text>
 <text x="205" y="196" font-size="12" fill="#374151">通常 → 温度 0.55</text>
-<text x="205" y="215" font-size="12" fill="#6B7280">挨拶だけなら検索しない</text>
+<text x="205" y="215" font-size="12" fill="#6B7280">短い根拠なら温度 0</text>
+<text x="205" y="234" font-size="12" fill="#6B7280">挨拶だけなら検索しない</text>
 <path d="M181,178 L192,178" fill="none" stroke="#4B5563" stroke-width="1.6" marker-end="url(#a)"/>
 <rect x="358" y="112" width="152" height="132" rx="10" fill="#E8F6EE" stroke="#2E9E5B" stroke-width="1.6"/>
 <text x="370" y="136" font-size="13.5" font-weight="700" fill="#111827">3. Web 要否</text>
@@ -29,29 +30,33 @@
 <text x="535" y="136" font-size="13.5" font-weight="700" fill="#111827">4. 検索</text>
 <text x="535" y="158" font-size="12" fill="#374151">ローカル: 上位 5 件</text>
 <text x="535" y="177" font-size="12" fill="#6B7280">広い質問は 8 件</text>
-<text x="535" y="196" font-size="12" fill="#374151">Web: Brave（任意）</text>
-<text x="535" y="215" font-size="12" fill="#6B7280">詳しくは下の C</text>
+<text x="535" y="196" font-size="12" fill="#374151">日本語は並べ替える</text>
+<text x="535" y="215" font-size="12" fill="#374151">Web: Brave（任意）</text>
+<text x="535" y="234" font-size="12" fill="#6B7280">詳しくは下の C</text>
 <path d="M511,178 L522,178" fill="none" stroke="#4B5563" stroke-width="1.6" marker-end="url(#a)"/>
 <rect x="688" y="112" width="152" height="132" rx="10" fill="#E8F6EE" stroke="#2E9E5B" stroke-width="1.6"/>
 <text x="700" y="136" font-size="13.5" font-weight="700" fill="#111827">5. 根拠の配分</text>
-<text x="700" y="158" font-size="12" fill="#374151">ctx × 0.38 字</text>
-<text x="700" y="177" font-size="12" fill="#6B7280">広い質問は × 0.52</text>
-<text x="700" y="196" font-size="12" fill="#6B7280">（900〜6000 字）</text>
-<text x="700" y="215" font-size="12" fill="#374151">Web 併用: 62%:38%</text>
+<text x="700" y="158" font-size="12" fill="#374151">並べ替えたら 3 件から</text>
+<text x="700" y="177" font-size="12" fill="#374151">要点だけ 900 字</text>
+<text x="700" y="196" font-size="12" fill="#374151">他は ctx × 0.38 字</text>
+<text x="700" y="215" font-size="12" fill="#6B7280">広い質問は × 0.52</text>
+<text x="700" y="234" font-size="12" fill="#6B7280">Web 併用: 62%:38%</text>
 <path d="M676,178 L687,178" fill="none" stroke="#4B5563" stroke-width="1.6" marker-end="url(#a)"/>
 <rect x="853" y="112" width="152" height="132" rx="10" fill="#E8F6EE" stroke="#2E9E5B" stroke-width="1.6"/>
 <text x="865" y="136" font-size="13.5" font-weight="700" fill="#111827">6. プロンプト</text>
 <text x="865" y="158" font-size="12" fill="#374151">system の指示</text>
 <text x="865" y="177" font-size="12" fill="#374151">＋直近の履歴 2 件</text>
-<text x="865" y="196" font-size="12" fill="#6B7280">（1 往復・各 500 字）</text>
-<text x="865" y="215" font-size="12" fill="#374151">＋未信頼の根拠タグ</text>
+<text x="865" y="196" font-size="12" fill="#374151">＋未信頼の根拠タグ</text>
+<text x="865" y="215" font-size="12" fill="#6B7280">点数が低い時は</text>
+<text x="865" y="234" font-size="12" fill="#6B7280">「不足と明記」を指示</text>
 <path d="M841,178 L852,178" fill="none" stroke="#4B5563" stroke-width="1.6" marker-end="url(#a)"/>
 <rect x="1018" y="112" width="152" height="132" rx="10" fill="#E8F6EE" stroke="#2E9E5B" stroke-width="1.6"/>
 <text x="1030" y="136" font-size="13.5" font-weight="700" fill="#111827">7. 生成</text>
 <text x="1030" y="158" font-size="12" fill="#374151">最大 768 トークン</text>
 <text x="1030" y="177" font-size="12" fill="#374151">引用 [local:N] [W1]</text>
-<text x="1030" y="196" font-size="12" fill="#6B7280">TTFT・tokens/s 表示</text>
-<text x="1030" y="215" font-size="12" fill="#6B7280">履歴は 8 件まで</text>
+<text x="1030" y="196" font-size="12" fill="#374151">出典はコードで表示</text>
+<text x="1030" y="215" font-size="12" fill="#6B7280">TTFT・tokens/s 表示</text>
+<text x="1030" y="234" font-size="12" fill="#6B7280">履歴は 8 件まで</text>
 <path d="M1006,178 L1017,178" fill="none" stroke="#4B5563" stroke-width="1.6" marker-end="url(#a)"/>
 <text x="28" y="292" font-size="15" font-weight="700" fill="#111827" text-anchor="start">B. 索引づくり（起動時・/reindex・ファイル変更の検知時。変わったチャンクだけ埋め込みを計算し直す）</text>
 <rect x="28" y="306" width="268" height="120" rx="10" fill="#F2F3F5" stroke="#8A919C" stroke-width="1.6"/>
@@ -114,7 +119,7 @@
 <path d="M652,618 L684,618" fill="none" stroke="#4B5563" stroke-width="1.6" marker-end="url(#a)"/>
 <rect x="870" y="560" width="160" height="116" rx="10" fill="#FFFFFF" stroke="#B8BEC7" stroke-width="1.6"/>
 <text x="882" y="584" font-size="13.5" font-weight="700" fill="#111827">reranker（任意）</text>
-<text x="882" y="606" font-size="12" fill="#374151">CLI: --reranker</text>
+<text x="882" y="606" font-size="12" fill="#374151">CLI: 日本語の質問</text>
 <text x="882" y="625" font-size="12" fill="#374151">serve: rerank_order</text>
 <text x="882" y="644" font-size="12" fill="#374151">上位 24 件を採点し再統合</text>
 <text x="882" y="663" font-size="12" fill="#6B7280">失敗時は元の順位で継続</text>

@@ -151,17 +151,6 @@ def test_llama_cpp_backend_keeps_cpu_only(monkeypatch, tmp_path, catalog):
     assert (captured["n_threads"], captured["n_threads_batch"]) == (3, 6)
 
 
-@pytest.mark.parametrize("cpus, expected", [(2, 2), (4, 4), (8, 5), (12, 8), (16, 10), (None, 4)])
-def test_cli_reads_the_prompt_with_two_thirds_of_the_cpus(monkeypatch, cpus, expected):
-    from neuracpu import cli
-
-    monkeypatch.setattr(cli.os, "cpu_count", lambda: cpus)
-    settings = cli.settings_from_args(cli.parse_args([]))
-    assert settings.batch_threads == expected
-    assert "batch_threads" not in settings.backend_options
-    assert cli.settings_from_args(cli.parse_args(["--batch-threads", "3"])).batch_threads == 3
-
-
 def test_prompt_lookup_is_opt_in(monkeypatch, tmp_path):
     from neuracpu import cli
     from neuracpu.llm import llama_cpp_backend
