@@ -46,6 +46,7 @@ class CPUCrossEncoder:
             from tokenizers import Tokenizer
         except ImportError as exc:
             raise RuntimeError("rerankerには `uv sync --extra rerank` が必要です") from exc
+        self.model_key = model_key
         self.cache_dir = Path(cache_dir)
         self.cache_dir.mkdir(parents=True, exist_ok=True)
         if model_key in self.PINNED:

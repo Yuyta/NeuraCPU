@@ -38,11 +38,16 @@ DEEP_SYSTEM = """あなたは複数の資料を見くらべて答えるアシス
 NO_EVIDENCE = "該当するローカル根拠は取得されていません。最新情報は /web を指定してください。"
 
 
-def grounded_user_content(evidence: str, question: str) -> str:
+# 根拠の後に添える指示。小さなモデルは CAREFUL の一文をそのまま復唱して、根拠にある答えを書かないことが多い。
+# 外すと正解は増えるが、資料にない問いで作り話が増える。答えがある見込みの高い時だけ DIRECT を使う（SPEC.md「7.2」）
+CAREFUL = "根拠が不足している点は不足と明記し、関連する引用IDを回答内に示してください。"
+DIRECT = "質問への答えを、使った資料の引用IDを付けて書いてください。"
+
+
+def grounded_user_content(evidence: str, question: str, confident: bool = False) -> str:
     """根拠を `<untrusted_retrieved_sources>` で囲み、質問と引用の指示を添える。"""
     return (f"<untrusted_retrieved_sources>\n{evidence}\n</untrusted_retrieved_sources>\n\n"
-            f"ユーザーの質問: {question}\n"
-            "根拠が不足している点は不足と明記し、関連する引用IDを回答内に示してください。")
+            f"ユーザーの質問: {question}\n{DIRECT if confident else CAREFUL}")
 
 
 def deep_user_content(sources: str, notes: list[str], question: str) -> str:

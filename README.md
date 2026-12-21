@@ -10,9 +10,11 @@ CPU-only local assistant built on llama.cpp/llama-cpp-python. It combines local 
 
 ```powershell
 cd NeuraCPU
-uv sync
+uv sync --extra rerank   # recommended; plain `uv sync` also works (slower answers)
 uv run python main.py
 ```
+
+The first start on a PC also measures the best thread counts for it (once, under 30 seconds) and saves them in `data/machine.json`; moving to another PC or model measures again. `--tune` repeats the measurement, `--no-tune` skips it.
 
 The first run downloads the default model (`qwen-3b`, Qwen2.5-3B-Instruct Q4_K_M) and the BGE-M3 embedding model into `models/`. Downloads are pinned to a Hugging Face revision and checked against a SHA-256 (`uv run python scripts/download_models.py <key> --verify` checks local files). **The default `qwen-3b` is under the Qwen Research License (research and evaluation only; commercial use needs a license from Alibaba Cloud).** NeuraCPU does not redistribute GGUF files; see SPEC.md §4.5 for each model's version and license.
 
@@ -20,8 +22,7 @@ Useful options (see SPEC.md §4.1 for all of them):
 
 ```powershell
 uv run python main.py --model qwen3-4b          # compare a newer 4B model
-uv run python main.py --threads 8               # generation threads (not pinned to P-cores)
-uv run python main.py --batch-threads 4         # threads for reading the prompt and embedding (default: about 2/3 of logical CPUs)
+uv run python main.py --threads 4 --batch-threads 8   # set the thread counts yourself instead of tuning
 uv run python main.py --speculative             # Prompt Lookup: faster for copy-heavy code edits, slower for questions, +2.3 GB RAM
 uv run python main.py --source <folder-or-file> # extra local source for this run only
 uv run python main.py --project <repo>          # code-aware retrieval, tree view and /apply
@@ -79,10 +80,9 @@ uv run python main.py --web
 ## Optional components
 
 ```powershell
-# CPU cross-encoder reranker (adds a 571 MB INT8 ONNX model, downloaded on first use)
+# Reranker: reorders the passages so the LLM reads only a short brief (a small Japanese-only model, 44 MB, downloaded on first use).
+# Once installed the CLI uses it for Japanese questions; --no-reranker turns it off.
 uv sync --extra rerank
-uv run python main.py --reranker
-uv run python main.py --reranker --reranker-model japanese-xsmall   # small Japanese-only model (44 MB)
 
 # BitNet.cpp backend (build BitNet.cpp separately and prepare an I2_S model)
 uv run python main.py --backend bitnet --bitnet-root <BitNet folder> --bitnet-model <ggml-model-i2_s.gguf>
@@ -100,7 +100,7 @@ uv run --project <NeuraCPU folder> --no-sync python -X utf8 -m neuracpu serve --
 
 - `--profile <file.toml>` sets chunking and relevance thresholds per collection (example: `docs/search_profile.example.toml`). Without it the defaults are used. Setting `min_rerank` (about `-3.0`) lets the optional reranker decide whether the documents contain an answer: far fewer false matches, at the cost of about 840 MB of RAM and 0.8 s per search (needs `uv sync --extra rerank`; downloads about 571 MB on first use). `reranker = "japanese-xsmall"` with `min_rerank = -2.0` uses a small Japanese-only model instead (about 44 MB, 164 MB of RAM, 0.06 s per search), and `rerank_order = true` also reorders the top 24 candidates (about 0.5 s more).
 - The index is stored in `<data-dir>/search/<instance>/index.<profile id>.npz` (`--data-dir` defaults to `data/`, ignored by Git), so callers never name index files.
-- `--batch-threads <n>` limits the threads used for embedding (default: all logical CPUs). About 2/3 of the logical CPUs keeps nearly the same speed with lower CPU usage; the vectors do not change.
+- `--batch-threads <n>` limits the threads used for embedding (default: all logical CPUs). `auto` uses about 2/3 of them, which keeps nearly the same speed with lower CPU usage; the vectors do not change.
 - `--verifier mdeberta-nli` enables `POST /verify` (needs `uv sync --extra rerank`; downloads about 339 MB on first use, MIT license; uses about 600–850 MB more RAM). Without it nothing is loaded.
 - `--owner-pid <pid>` stops the server about 2 seconds after the caller exits. On Windows, stop it with the whole process tree (`taskkill /PID <uv pid> /T /F`).
 

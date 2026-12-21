@@ -31,7 +31,7 @@ from typing import Callable, Dict, List
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))  # neuracpu パッケージ
 
-from neuracpu.cli import default_batch_threads  # noqa: E402
+from neuracpu.machine import estimate  # noqa: E402
 
 # localhost だと Windows では IPv6 を先に試し、毎回約2秒待たされた
 OLLAMA_URL = "http://127.0.0.1:11434"
@@ -309,8 +309,8 @@ def main():
     ]
     skip = set(filter(None, args.skip.split(",")))
     configs = [
-        ("neuracpu_default", lambda: LlamaRunner(model, 4, False, 256, 128, default_batch_threads())),
-        ("neuracpu_lookup", lambda: LlamaRunner(model, 4, True, 256, 128, default_batch_threads())),
+        ("neuracpu_default", lambda: LlamaRunner(model, 4, False, 256, 128, estimate().batch_threads)),
+        ("neuracpu_lookup", lambda: LlamaRunner(model, 4, True, 256, 128, estimate().batch_threads)),
     ]
     for t in [int(x) for x in args.threads.split(",") if x]:
         configs.append((f"llama_cpp_t{t}", lambda t=t: LlamaRunner(model, t, False, 512, 512)))

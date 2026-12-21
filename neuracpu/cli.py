@@ -10,7 +10,7 @@
 from __future__ import annotations
 
 import argparse
-import os
+import importlib.util
 import time
 from pathlib import Path
 
@@ -20,18 +20,23 @@ from .llm import add_backend_arguments, available_backends
 from .model_manager import DEFAULT_EMBEDDING_MODEL, DEFAULT_MODEL, MODEL_CATALOG
 from .paths import DOCS_DIR
 from .rag_engine import LocalRAGEngine
-from .search_profile import DEFAULT_RERANKER, RERANKER_KEYS
+from .search_profile import RERANKER_KEYS
 from .session import AssistantSession, SessionSettings, collect_roots, load_model
 from .tasks import run_request
 
 
-def default_batch_threads() -> int:
-    """入力を読む時と埋め込みの計算のスレッド数。
+CLI_RERANKER = "japanese-xsmall"
 
-    全部の論理 CPU を使っても、2/3 ほどの時と速さはほぼ変わらず、CPU 使用率だけが上がる（SPEC.md「7.2」）
-    """
-    count = os.cpu_count() or 4
-    return max(min(4, count), count * 2 // 3)
+
+def reranker_installed() -> bool:
+    return all(importlib.util.find_spec(name) for name in ("onnxruntime", "tokenizers"))
+
+
+def choose_reranker(args) -> str | None:
+    """使う reranker。指定がなければ、必要なパッケージがある時だけ使う"""
+    if args.reranker is False or not (args.reranker or reranker_installed()):
+        return None
+    return args.reranker_model
 
 
 def parse_args(argv=None):
@@ -45,10 +50,13 @@ def parse_args(argv=None):
     parser.add_argument("--rag", action=argparse.BooleanOptionalAction, default=True,
                         help="組み込みdocs/資料を検索 (既定有効、--no-ragで無効)")
     parser.add_argument("--web", action="store_true", help="Web検索を有効にする (BRAVE_SEARCH_API_KEYが必要)")
-    parser.add_argument("--threads", type=int, default=min(4, os.cpu_count() or 4),
-                        help="推論スレッド数。Pコア固定ではありません。1/2/4/6/8/12で実機比較してください")
-    parser.add_argument("--batch-threads", type=int, default=default_batch_threads(),
-                        help="入力（指示と根拠）を読む時と、埋め込みの計算のスレッド数。既定は論理CPUの約2/3")
+    parser.add_argument("--threads", type=int, default=None,
+                        help="1トークンずつの生成のスレッド数。省略すると、この PC に合わせて決める")
+    parser.add_argument("--batch-threads", type=int, default=None,
+                        help="入力（指示と根拠）を読む時と、埋め込みの計算のスレッド数。省略すると、この PC に合わせて決める")
+    parser.add_argument("--tune", action=argparse.BooleanOptionalAction, default=None,
+                        help="--tune はスレッド数を測り直す。--no-tune は測らず、CPU の数から決める。"
+                             "どちらもなければ、初めての PC やモデルの時だけ測る")
     parser.add_argument("--context", type=int, default=4096, help="コンテキスト長 (既定4096)")
     add_backend_arguments(parser)
     parser.add_argument("--speculative", action=argparse.BooleanOptionalAction, default=False,
@@ -58,27 +66,31 @@ def parse_args(argv=None):
     parser.add_argument("--dense-threshold", type=float, default=0.27, help="Cosine similarityの最小値。評価データで調整してください")
     parser.add_argument("--embedding-model", default=DEFAULT_EMBEDDING_MODEL,
                         help="Dense検索の埋め込みモデルキー (変えると索引の埋め込みは作り直されます)")
-    parser.add_argument("--reranker", action="store_true", help="任意の日本語対応CPU Cross-Encoder rerankerを有効化 (初回モデル取得あり)")
-    parser.add_argument("--reranker-model", default=DEFAULT_RERANKER, choices=RERANKER_KEYS,
-                        help="--reranker のモデル。japanese-xsmall は日本語専用で、小さく速い")
+    parser.add_argument("--reranker", action=argparse.BooleanOptionalAction, default=None,
+                        help="見つけた箇所を並べ替え、上位の要点だけを読ませる（速くなる）。省略すると、"
+                             "`uv sync --extra rerank` を済ませてあれば使う（初回にモデルを取得）")
+    parser.add_argument("--reranker-model", default=CLI_RERANKER, choices=RERANKER_KEYS,
+                        help="並べ替えのモデル。既定の japanese-xsmall は日本語専用で、小さく速い")
     return parser.parse_args(argv)
 
 
 def settings_from_args(args) -> SessionSettings:
-    known = {"model", "deep_model", "backend", "project", "source", "rag", "web", "threads", "batch_threads", "context", "speculative",
+    known = {"model", "deep_model", "backend", "project", "source", "rag", "web", "threads", "batch_threads", "tune", "context", "speculative",
              "no_dense", "dense_threshold", "embedding_model", "reranker", "reranker_model"}
     return SessionSettings(
         model=args.model, threads=args.threads, batch_threads=args.batch_threads, context=args.context,
         speculative=args.speculative, backend=args.backend, deep_model=args.deep_model,
+        reranker=choose_reranker(args),
         backend_options={key: value for key, value in vars(args).items() if key not in known},
+        auto_tune=True, measure_machine=args.tune is not False, retune=bool(args.tune),
         rag_enabled=args.rag, extra_sources=list(args.source), web_enabled=args.web)
 
 
 def main():
     args = parse_args()
-    if args.threads < 1:
+    if args.threads is not None and args.threads < 1:
         raise SystemExit("--threads は1以上にしてください")
-    if args.batch_threads < 1:
+    if args.batch_threads is not None and args.batch_threads < 1:
         raise SystemExit("--batch-threads は1以上にしてください")
     if args.context < 1024:
         raise SystemExit("--context は1024以上にしてください")
@@ -91,19 +103,23 @@ def main():
     print("=" * 72)
 
     settings = settings_from_args(args)
+    if args.reranker and not reranker_installed():
+        raise SystemExit("--reranker には `uv sync --extra rerank` が必要です")
+    if settings.reranker is None and args.reranker is None:
+        print("[RAG] `uv sync --extra rerank` で、答えを速くする並べ替え（約 44 MB のモデル）を使えます")
     registry = SourceRegistry()
     project_path = Path(args.project).expanduser().resolve() if args.project else None
     roots = collect_roots(settings, registry, project_path)
 
     t0 = time.time()
     llm = load_model(settings)
-    rag = LocalRAGEngine(embedding_threads=min(args.threads, 4),
+    tuning = settings.tuned[args.model]
+    rag = LocalRAGEngine(embedding_threads=min(tuning.threads, 4),
                          cache_file=DOCS_DIR / "knowledge_cache.npz",
                          embedding_model_key=args.embedding_model,
                          enable_dense=not args.no_dense,
-                         reranker_model_key=args.reranker_model if args.reranker else None,
                          dense_min_score=args.dense_threshold,
-                         embedding_batch_threads=args.batch_threads)
+                         embedding_batch_threads=tuning.batch_threads)
     if roots:
         rag.index_roots(roots)
     print(f"[Ready] 初期化 {time.time() - t0:.1f}s / indexed chunks={len(rag.chunks)}")

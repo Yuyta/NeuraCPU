@@ -143,7 +143,7 @@ s.box(X3, 188, W3, BH, "entry", "Scripts", ["scripts/", "~benchmarks · evaluati
 # core: tasks and the session on the left; combining sources above the two search services on the right
 s.registry(X1, 308, W1, "orch", "Tasks", "tasks/ · chosen by prefix or match",
            [["grounded_qa", "deep_qa", "+ task"]])
-s.box(X1, 428, W1, BH, "orch", "Session · toolkit", ["session.py: generate · history", "~router · evidence · prompts"],
+s.box(X1, 428, W1, BH, "orch", "Session · toolkit", ["session.py · per-PC tuning", "~router · evidence · prompts"],
       size=12, center=True)
 s.box(X2, 308, WC, BH, "cap", "Combine sources", ["synthesis.py · no LLM", "~links · dates · conflicts"],
       size=12, center=True)
@@ -161,7 +161,7 @@ s.registry(X1, 542, W1, "orch", "LLM backends", "llm/ · same ChatModel interfac
            [["llama.cpp (default)", "bitnet"], ["openai-compatible", "+ backend"]])
 s.box(X2, 542, W2, BH, "note", "Local LLM server", ["Ollama · llama-server", "~optional · loopback only"],
       size=12, center=True, dashed=True)
-s.box(X3, 542, W3, BH, "orch", "Embeddings", ["BGE-M3 (default) · llama.cpp", "~opt-in reranker: BGE · JA xsmall"],
+s.box(X3, 542, W3, BH, "orch", "Embeddings", ["BGE-M3 (default) · llama.cpp", "~reranker: JA xsmall · BGE"],
       size=12, center=True)
 
 # data
@@ -217,12 +217,12 @@ q.text(28, 98, "A. CLI の 1 回の質問（既定のタスク neuracpu/tasks/gr
 steps = [
     ("1. 入力", ["/local /web /think", "などの接頭辞を外す", "~/sources /reindex 等の", "~管理コマンドは即実行",
                 "比較・計算などは D へ"]),
-    ("2. ルーター", ["難しい質問", "→ 温度 0.25＋検算指示", "通常 → 温度 0.55", "~挨拶だけなら検索しない"]),
+    ("2. ルーター", ["難しい質問", "→ 温度 0.25＋検算指示", "通常 → 温度 0.55", "~短い根拠なら温度 0", "~挨拶だけなら検索しない"]),
     ("3. Web 要否", ["/web なら必ず", "--web 時は「最新・今日", "・価格…」を含む時", "~比較は最大 3 クエリ"]),
-    ("4. 検索", ["ローカル: 上位 5 件", "~広い質問は 8 件", "Web: Brave（任意）", "~詳しくは下の C"]),
-    ("5. 根拠の配分", ["ctx × 0.38 字", "~広い質問は × 0.52", "~（900〜6000 字）", "Web 併用: 62%:38%"]),
-    ("6. プロンプト", ["system の指示", "＋直近の履歴 2 件", "~（1 往復・各 500 字）", "＋未信頼の根拠タグ"]),
-    ("7. 生成", ["最大 768 トークン", "引用 [local:N] [W1]", "~TTFT・tokens/s 表示", "~履歴は 8 件まで"]),
+    ("4. 検索", ["ローカル: 上位 5 件", "~広い質問は 8 件", "日本語は並べ替える", "Web: Brave（任意）", "~詳しくは下の C"]),
+    ("5. 根拠の配分", ["並べ替えたら 3 件から", "要点だけ 900 字", "他は ctx × 0.38 字", "~広い質問は × 0.52", "~Web 併用: 62%:38%"]),
+    ("6. プロンプト", ["system の指示", "＋直近の履歴 2 件", "＋未信頼の根拠タグ", "~点数が低い時は", "~「不足と明記」を指示"]),
+    ("7. 生成", ["最大 768 トークン", "引用 [local:N] [W1]", "出典はコードで表示", "~TTFT・tokens/s 表示", "~履歴は 8 件まで"]),
 ]
 bw, gap, x0 = 152, 13, 28
 for i, (title, lines) in enumerate(steps):
@@ -260,7 +260,7 @@ for i, (title, lines) in enumerate(par):
 pipe = [
     (502, 150, "RRF で統合", ["k = 60", "重み 1 : 1 : 0.45", "~尺度の違うスコアを", "~順位で混ぜる"]),
     (686, 160, "弱い候補を外す", ["語の一致なし かつ", "cos < 0.27 は除外", "~--dense-threshold", "~で調整"]),
-    (870, 160, "reranker（任意）", ["CLI: --reranker", "serve: rerank_order", "上位 24 件を採点し再統合", "~失敗時は元の順位で継続"]),
+    (870, 160, "reranker（任意）", ["CLI: 日本語の質問", "serve: rerank_order", "上位 24 件を採点し再統合", "~失敗時は元の順位で継続"]),
     (1054, 124, "選ぶ", ["1 資料 2 件まで", "上位 k 件", "~[local:N]＋出典", "~パスと行番号"]),
 ]
 prev = None

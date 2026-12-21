@@ -140,12 +140,12 @@ class LlamaCpp:
     def __init__(self, model_path: str):
         from llama_cpp import Llama
 
-        from neuracpu.cli import default_batch_threads
+        from neuracpu.machine import estimate
 
         self.llm = Llama(
             model_path=model_path,
-            n_threads=4,
-            n_threads_batch=default_batch_threads(),
+            n_threads=estimate().threads,
+            n_threads_batch=estimate().batch_threads,
             n_ctx=4096,
             n_batch=256,
             n_ubatch=128,

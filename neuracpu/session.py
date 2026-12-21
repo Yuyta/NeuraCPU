@@ -10,11 +10,12 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional
 
+from . import machine
 from .code_applier import CodeApplier
 from .document_sources import SourceRegistry
 from .llm import BackendConfig, ChatModel, load_chat_model, resolve_backend
 from .model_manager import get_model_spec
-from .paths import DOCS_DIR
+from .paths import DOCS_DIR, MODELS_DIR
 from .project_analyzer import ProjectAnalyzer
 from .rag_engine import LocalRAGEngine
 from .web_search import WebSearch
@@ -26,7 +27,7 @@ HISTORY_LIMIT = 8
 @dataclass
 class SessionSettings:
     model: str
-    threads: int
+    threads: Optional[int]  # 1トークンずつの生成。None なら PC に合わせて決める
     context: int
     speculative: bool = False
     backend: Optional[str] = None  # None ならモデル一覧の backend（無ければ llama.cpp）
@@ -34,17 +35,29 @@ class SessionSettings:
     rag_enabled: bool = True
     extra_sources: List[str] = field(default_factory=list)
     web_enabled: bool = False
-    batch_threads: Optional[int] = None  # 入力を読む時のスレッド数。None ならバックエンドの既定
+    batch_threads: Optional[int] = None  # 入力を読む時のスレッド数。None なら PC に合わせるか、バックエンドの既定
+    auto_tune: bool = False  # モデルを読み込んだ時に、PC に合うスレッド数を決める（machine.py）
+    measure_machine: bool = True  # 初めての PC やモデルで測る。False なら保存した値か推定だけを使う
+    retune: bool = False  # 保存した値があっても測り直す
+    tuned: Dict[str, machine.Tuning] = field(default_factory=dict)  # モデルごとに決めた値
+    # 根拠の並べ替えに使うモデル。None なら使わない。長考では使わない（資料の集め方が違い、効果を測っていないため）
+    reranker: Optional[str] = None
     deep_model: Optional[str] = None  # 長考（/deep）の時だけ使うモデル。None なら model と同じ
 
 
 def load_model(settings: SessionSettings, model: Optional[str] = None) -> ChatModel:
     key = model or settings.model
     backend = resolve_backend(key, settings.backend if model is None else None)
-    config = BackendConfig(model=key, threads=settings.threads, context=settings.context,
+    guess = machine.estimate()  # 読み込んだ後に、測った値に替える
+    config = BackendConfig(model=key, threads=settings.threads or guess.threads, context=settings.context,
                            speculative=settings.speculative, spec=get_model_spec(key),
-                           options=settings.backend_options, batch_threads=settings.batch_threads)
-    return load_chat_model(backend, config)
+                           options=settings.backend_options,
+                           batch_threads=settings.batch_threads or (guess.batch_threads if settings.auto_tune else None))
+    llm = load_chat_model(backend, config)
+    if settings.auto_tune:
+        settings.tuned[key] = machine.tune(llm, key, threads=settings.threads, batch_threads=settings.batch_threads,
+                                           enabled=settings.measure_machine, force=settings.retune)
+    return llm
 
 
 def collect_roots(settings: SessionSettings, registry: SourceRegistry,
@@ -76,6 +89,7 @@ class AssistantSession:
         self.last_response = ""
         self.model_name = settings.model
         self._deep_llm: Optional[ChatModel] = None
+        self._reranker: Any = None
         self.web_sources = None  # 長考の Web 検索。初めて使う時に作る
 
     # --- 情報源とプロジェクト ---
@@ -93,6 +107,20 @@ class AssistantSession:
         analyzer.generate_tree()
         applier = CodeApplier(path)
         self.analyzer, self.applier = analyzer, applier
+
+    def get_reranker(self) -> Any:
+        """根拠の並べ替えに使うモデル。初めて使う時に読み込み、使えなければ、並べ替えずに続ける"""
+        if self._reranker is None and self.settings.reranker:
+            try:
+                from .cpu_reranker import CPUCrossEncoder
+
+                tuned = self.settings.tuned.get(self.settings.model)
+                threads = self.settings.threads or (tuned or machine.estimate()).threads
+                self._reranker = CPUCrossEncoder(MODELS_DIR / "reranker", model_key=self.settings.reranker, threads=threads)
+            except Exception as exc:
+                self.emit(f"[RAG] reranker を使えないため、並べ替えずに続けます: {exc}")
+                self.settings.reranker = None
+        return self._reranker
 
     # --- 生成 ---
     def chat_messages(self, system: str, user: str, history_turns: int = 2,
