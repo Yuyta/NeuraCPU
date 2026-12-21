@@ -19,6 +19,9 @@ MIN_SPARSE = 11.0
 STRONG_DENSE = 0.62
 CHUNK_CHARS = 250
 CHUNK_OVERLAP = 60
+# 選べる reranker（cpu_reranker と同じ。設定を読む時に重い依存を読まないよう、ここにも書く）
+DEFAULT_RERANKER = "BAAI/bge-reranker-v2-m3-int8"
+RERANKER_KEYS = (DEFAULT_RERANKER, "BAAI/bge-reranker-v2-m3-q4f16", "japanese-xsmall")
 
 
 @dataclass(frozen=True)
@@ -35,8 +38,12 @@ class SearchProfile:
     # True にすると、索引のチャンクを文（行）の頭から始める（rag_engine._chunk_text の align）
     chunk_align: bool = False
     # 数を書くと、「資料に答えがあるか」を reranker の点数で決める（上の3つのしきい値の代わり）。
-    # 約 840 MB のメモリと、1回の検索で約 0.8 秒が余分にかかるので、既定では使わない（SPEC.md「7.2」）
+    # メモリと検索の時間が余分にかかるので、既定では使わない（SPEC.md「7.2」）
     min_rerank: float | None = None
+    # min_rerank の判定に使うモデル（RERANKER_KEYS）。点数の尺度が違うので、替えたら min_rerank も替える
+    reranker: str = DEFAULT_RERANKER
+    # True にすると、上位 24 件を reranker の点数で並べ替えてから top_k 件を選ぶ
+    rerank_order: bool = False
 
     @property
     def uses_table_cells(self) -> bool:
@@ -59,6 +66,10 @@ class SearchProfile:
             settings["chunk_align"] = True
         if self.min_rerank is not None:
             settings["min_rerank"] = self.min_rerank
+        if self.reranker != DEFAULT_RERANKER:
+            settings["reranker"] = self.reranker
+        if self.rerank_order:
+            settings["rerank_order"] = True
         canonical = json.dumps(settings, sort_keys=True, separators=(",", ":"))
         return hashlib.sha256(canonical.encode("utf-8")).hexdigest()[:10]
 
@@ -73,6 +84,8 @@ PROFILE_KEYS = {
     "table_cells",
     "chunk_align",
     "min_rerank",
+    "reranker",
+    "rerank_order",
 }
 
 
@@ -130,6 +143,12 @@ def load_search_profile(path: Path) -> SearchProfile:
                 or not math.isfinite(min_rerank)):
             raise ValueError("min_rerank は有限の数値で指定してください")
         values["min_rerank"] = float(min_rerank)
+    if values.setdefault("reranker", DEFAULT_RERANKER) not in RERANKER_KEYS:
+        raise ValueError(f"reranker は次のどれかで指定してください: {', '.join(RERANKER_KEYS)}")
+    if not isinstance(values.setdefault("rerank_order", False), bool):
+        raise ValueError("rerank_order は true または false で指定してください")
+    if min_rerank is None and (values["rerank_order"] or values["reranker"] != DEFAULT_RERANKER):
+        raise ValueError("reranker と rerank_order は、min_rerank と一緒に指定してください")
     return SearchProfile(**values)
 
 

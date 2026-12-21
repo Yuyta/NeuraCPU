@@ -16,7 +16,7 @@ NeuraCPU の仮想環境で実行する（検索に NeuraCPU の LocalRAGEngine 
 - --system-file: ollama_compact と ollama_no_rag の指示（UTF-8 の文章。<資料> の前までを no_rag に使う）
 
 構成:
-- neuracpu_cli: NeuraCPU の CLI と同じ（llama-cpp-python の Qwen2.5-3B、4スレッド、Prompt Lookup、
+- neuracpu_cli: NeuraCPU の CLI と同じ（llama-cpp-python の Qwen2.5-3B、4スレッド、
   CLI と同じ指示と根拠の量 = コンテキストの 38%）
 - ollama_full: 同じ根拠と指示を Ollama のモデル（--ollama-model）で答える
 - ollama_compact: 検索サーバーと同じ根拠（細かい索引、上位3件から要点を --evidence-chars 文字、
@@ -139,18 +139,18 @@ class LlamaCpp:
 
     def __init__(self, model_path: str):
         from llama_cpp import Llama
-        from llama_cpp.llama_speculative import LlamaPromptLookupDecoding
+
+        from neuracpu.cli import default_batch_threads
 
         self.llm = Llama(
             model_path=model_path,
             n_threads=4,
+            n_threads_batch=default_batch_threads(),
             n_ctx=4096,
             n_batch=256,
             n_ubatch=128,
             n_gpu_layers=0,
             verbose=False,
-            logits_all=True,
-            draft_model=LlamaPromptLookupDecoding(max_ngram_size=2, num_pred_tokens=4),
         )
 
     def chat(self, messages, max_tokens=256):

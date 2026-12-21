@@ -5,8 +5,9 @@ NeuraCPU の仮想環境で実行する（llama-cpp-python が必要）。他の
     .\\.venv\\Scripts\\python.exe scripts\\bench_speed.py
 
 測る構成:
-- neuracpu_default: NeuraCPU の CLI と同じ設定（Qwen2.5-3B Q4_K_M、4スレッド、Prompt Lookup 投機的デコード）
-- llama_cpp_t*: 同じモデルで Prompt Lookup を切り、スレッド数だけを変える
+- neuracpu_default: NeuraCPU の CLI と同じ設定（Qwen2.5-3B Q4_K_M、4スレッド、入力を読む時は論理 CPU の約 2/3）
+- neuracpu_lookup: 上の設定に Prompt Lookup 投機的デコード（CLI の --speculative）を足す
+- llama_cpp_t*: 同じモデルで、スレッド数だけを変える
 - ollama:*: Ollama の HTTP API（--ollama-models）。同じ GGUF を登録したモデルと、比較用の qwen3.5:4b-text
 
 アプリの実際の固定指示で測る時は --agent-system-file に UTF-8 の文章を渡す（NeuraCPU にアプリ固有の
@@ -27,6 +28,10 @@ import time
 import urllib.request
 from pathlib import Path
 from typing import Callable, Dict, List
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))  # neuracpu パッケージ
+
+from neuracpu.cli import default_batch_threads  # noqa: E402
 
 # localhost だと Windows では IPv6 を先に試し、毎回約2秒待たされた
 OLLAMA_URL = "http://127.0.0.1:11434"
@@ -82,13 +87,14 @@ def median(values: List[float]) -> float:
 
 
 class LlamaRunner:
-    def __init__(self, model_path: str, threads: int, speculative: bool, batch: int, ubatch: int):
+    def __init__(self, model_path: str, threads: int, speculative: bool, batch: int, ubatch: int,
+                 batch_threads: int | None = None):
         from llama_cpp import Llama
 
         kwargs = dict(
             model_path=model_path,
             n_threads=threads,
-            n_threads_batch=threads,
+            n_threads_batch=batch_threads or threads,
             n_ctx=4096,
             n_batch=batch,
             n_ubatch=ubatch,
@@ -302,7 +308,10 @@ def main():
         for n, s, u, m in CASES
     ]
     skip = set(filter(None, args.skip.split(",")))
-    configs = [("neuracpu_default", lambda: LlamaRunner(model, 4, True, 256, 128))]
+    configs = [
+        ("neuracpu_default", lambda: LlamaRunner(model, 4, False, 256, 128, default_batch_threads())),
+        ("neuracpu_lookup", lambda: LlamaRunner(model, 4, True, 256, 128, default_batch_threads())),
+    ]
     for t in [int(x) for x in args.threads.split(",") if x]:
         configs.append((f"llama_cpp_t{t}", lambda t=t: LlamaRunner(model, t, False, 512, 512)))
     for name in filter(None, args.ollama_models.split(",")):

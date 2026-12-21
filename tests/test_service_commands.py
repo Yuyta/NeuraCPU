@@ -194,3 +194,11 @@ def test_main_prints_one_json_line_and_exit_code(monkeypatch, capsys):
     assert reg.main(["--model", "qwen-3b", "--name", "x"]) == 1
     last = capsys.readouterr().out.strip().splitlines()[-1]
     assert json.loads(last)["status"] == reg.MISSING_MODEL
+
+
+def test_batch_threads_are_opt_in(capsys):
+    assert server.parse_args([]).batch_threads is None  # 使う側が選ばない限り、今までどおり
+    assert server.parse_args(["--batch-threads", "8"]).batch_threads == 8
+    with pytest.raises(SystemExit):
+        server.parse_args(["--batch-threads", "0"])
+    assert "--batch-threads" in capsys.readouterr().err

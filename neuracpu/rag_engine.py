@@ -131,8 +131,12 @@ class LocalRAGEngine:
     def __init__(self, embedding_threads: int = 4, cache_file: Optional[str | Path] = None,
                  embedding_model_key: str = "bge-m3", enable_dense: bool = True,
                  reranker_model_key: Optional[str] = None, dense_min_score: float = 0.27,
-                 chunk_size: int = 700, chunk_overlap: int = 100, chunk_align: bool = False):
+                 chunk_size: int = 700, chunk_overlap: int = 100, chunk_align: bool = False,
+                 embedding_batch_threads: Optional[int] = None):
         self.embedding_threads = max(1, int(embedding_threads))
+        # 埋め込みの計算が実際に使うスレッド数。None なら llama-cpp-python の既定（全部の論理 CPU）。
+        # 値を変えても埋め込みは同じなので、埋め込みの同一性には入れない
+        self.embedding_batch_threads = embedding_batch_threads
         self.embedding_model_key = embedding_model_key
         self.enable_dense = enable_dense
         self.reranker_model_key = reranker_model_key
@@ -212,9 +216,10 @@ class LocalRAGEngine:
             if Llama is None:
                 raise RuntimeError("llama-cpp-python がインストールされていません")
             model_path = str(get_model_path(self.embedding_model_key))
-            print(f"[RAG] 埋め込みモデル初期化中: {Path(model_path).name} (threads={self.embedding_threads})")
+            print(f"[RAG] 埋め込みモデル初期化中: {Path(model_path).name} (threads={self.embedding_batch_threads or '全部'})")
             self.embedding_model = Llama(model_path=model_path, embedding=True,
-                                         n_threads=self.embedding_threads, n_ctx=4096,
+                                         n_threads=self.embedding_threads,
+                                         n_threads_batch=self.embedding_batch_threads, n_ctx=4096,
                                          n_batch=EMBED_MAX_TOKENS, n_ubatch=EMBED_MAX_TOKENS,
                                          verbose=False)
             tokenizer = get_tokenizer_path(self.embedding_model_key)
@@ -445,7 +450,8 @@ class LocalRAGEngine:
         return ranking, scores
 
     def search(self, query: str, top_k: int = 5, candidate_k: Optional[int] = None,
-               use_dense: bool = True) -> List[Dict[str, Any]]:
+               use_dense: bool = True, reranker: Any = None) -> List[Dict[str, Any]]:
+        """上位 top_k 件。reranker を渡すと、この検索だけ、それで上位 24 件を並べ替える"""
         if not self.chunks:
             return []
         candidate_k = max(top_k, candidate_k or top_k * 8)
@@ -500,18 +506,21 @@ class LocalRAGEngine:
         if not fused:
             return []
         ordered = sorted(fused, key=lambda i: (fused[i], float(lexical_scores[i]), float(dense_scores[i])), reverse=True)
-        if self.reranker_model_key and ordered:
+        rerank_scores: Dict[int, float] = {}
+        if (reranker is not None or self.reranker_model_key) and ordered:
             try:
                 candidates = ordered[:min(candidate_k, 24)]
-                scores = self._init_reranker().score(
+                scores = (reranker or self._init_reranker()).score(
                     query, [self.chunks[idx]["text"][:5000] for idx in candidates], batch_size=8
                 )
                 reranked = [idx for _, idx in sorted(zip(scores, candidates), reverse=True)]
                 fused = _rrf([ordered, reranked], weights=[0.35, 1.0])
                 ordered = sorted(fused, key=lambda i: fused[i], reverse=True)
+                rerank_scores = dict(zip(candidates, scores))
             except Exception as exc:
                 print(f"[RAG] reranker失敗。RRF検索結果を使用します: {exc}")
-                self.reranker_model_key = None
+                if reranker is None:
+                    self.reranker_model_key = None
         ordered = ordered[:max(top_k * 4, top_k)]
         # Keep evidence from multiple files; allow a second passage when coverage permits.
         selected: List[int] = []
@@ -532,6 +541,7 @@ class LocalRAGEngine:
                 **chunk,
                 "score": float(fused[idx]), "dense_score": float(dense_scores[idx]),
                 "sparse_score": float(lexical_scores[idx]), "source_id": f"local:{idx + 1}",
+                **({"rerank_score": float(rerank_scores[idx])} if idx in rerank_scores else {}),
             })
         return results
 

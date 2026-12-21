@@ -161,7 +161,7 @@ s.registry(X1, 542, W1, "orch", "LLM backends", "llm/ · same ChatModel interfac
            [["llama.cpp (default)", "bitnet"], ["openai-compatible", "+ backend"]])
 s.box(X2, 542, W2, BH, "note", "Local LLM server", ["Ollama · llama-server", "~optional · loopback only"],
       size=12, center=True, dashed=True)
-s.box(X3, 542, W3, BH, "orch", "Embeddings", ["BGE-M3 (default) · llama.cpp", "~ONNX reranker optional"],
+s.box(X3, 542, W3, BH, "orch", "Embeddings", ["BGE-M3 (default) · llama.cpp", "~opt-in reranker: BGE · JA xsmall"],
       size=12, center=True)
 
 # data
@@ -260,19 +260,19 @@ for i, (title, lines) in enumerate(par):
 pipe = [
     (502, 150, "RRF で統合", ["k = 60", "重み 1 : 1 : 0.45", "~尺度の違うスコアを", "~順位で混ぜる"]),
     (686, 160, "弱い候補を外す", ["語の一致なし かつ", "cos < 0.27 は除外", "~--dense-threshold", "~で調整"]),
-    (880, 140, "reranker", ["任意（--reranker）", "上位 24 件を採点", "~RRF で再統合", "~失敗時は外して継続"]),
+    (870, 160, "reranker（任意）", ["CLI: --reranker", "serve: rerank_order", "上位 24 件を採点し再統合", "~失敗時は元の順位で継続"]),
     (1054, 124, "選ぶ", ["1 資料 2 件まで", "上位 k 件", "~[local:N]＋出典", "~パスと行番号"]),
 ]
 prev = None
 for x, w, title, lines in pipe:
-    q.box(x, 560, w, 116, "orch" if title != "reranker" else "note", title, lines, size=12, title_size=13.5)
+    q.box(x, 560, w, 116, "orch" if not title.startswith("reranker") else "note", title, lines, size=12, title_size=13.5)
     if prev:
         q.arrow([(prev, 618), (x - 2, 618)])
     prev = x + w
 q.text(1116, 712, "→ CLI は根拠として LLM へ", size=12, weight="600", color="#1F2937", anchor="middle")
 q.text(28, 770, "検索サーバー（neuracpu serve）の kind: local の場合（他のアプリ向け。LLM は使わない）", size=13.5, color="#374151")
 srv = [
-    (1010, 168, "関連度ゲート", ["上位 1 件が", "cos ≥ 0.62、または", "cos ≥ 0.5 かつ BM25 ≥ 11", "~min_rerank で厳しくできる"]),
+    (1010, 168, "関連度ゲート", ["上位 1 件が", "cos ≥ 0.62、または", "cos ≥ 0.5 かつ BM25 ≥ 11", "~min_rerank: 点数で判定"]),
     (790, 190, "要点だけ抽出", ["質問と重なる行＋次の行", "上位から順に字数を配分", "~既定 700 字（200〜4000）"]),
     (570, 190, "JSON で返す", ["title・source・locator・heading", "text・score・sparse・dense", "~満たさなければ results: []"]),
 ]

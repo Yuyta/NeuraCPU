@@ -145,6 +145,54 @@ def test_llama_cpp_backend_keeps_cpu_only(monkeypatch, tmp_path, catalog):
     assert llama_cpp_backend.load_llama_cpp(config) == "llm"
     assert captured["n_batch"] == 512 and captured["n_ubatch"] == 128
     assert captured["n_gpu_layers"] == 0  # 一覧から上書きしても GPU は使わない
+    assert captured["n_threads_batch"] is None  # 指定がなければ llama-cpp-python の既定のまま
+    config.batch_threads = 6
+    llama_cpp_backend.load_llama_cpp(config)
+    assert (captured["n_threads"], captured["n_threads_batch"]) == (3, 6)
+
+
+@pytest.mark.parametrize("cpus, expected", [(2, 2), (4, 4), (8, 5), (12, 8), (16, 10), (None, 4)])
+def test_cli_reads_the_prompt_with_two_thirds_of_the_cpus(monkeypatch, cpus, expected):
+    from neuracpu import cli
+
+    monkeypatch.setattr(cli.os, "cpu_count", lambda: cpus)
+    settings = cli.settings_from_args(cli.parse_args([]))
+    assert settings.batch_threads == expected
+    assert "batch_threads" not in settings.backend_options
+    assert cli.settings_from_args(cli.parse_args(["--batch-threads", "3"])).batch_threads == 3
+
+
+def test_prompt_lookup_is_opt_in(monkeypatch, tmp_path):
+    from neuracpu import cli
+    from neuracpu.llm import llama_cpp_backend
+
+    assert cli.settings_from_args(cli.parse_args([])).speculative is False
+    assert cli.settings_from_args(cli.parse_args(["--no-speculative"])).speculative is False  # 前からの書き方
+    chosen = cli.settings_from_args(cli.parse_args(["--speculative"]))
+    assert chosen.speculative is True and "speculative" not in chosen.backend_options
+
+    captured = {}
+    monkeypatch.setattr(llama_cpp_backend, "Llama", lambda **kwargs: captured.update(kwargs) or "llm")
+    monkeypatch.setattr(llama_cpp_backend, "get_model_path", lambda key: tmp_path / "m.gguf")
+    llama_cpp_backend.load_llama_cpp(BackendConfig(model="m", threads=2, context=2048))
+    assert "draft_model" not in captured and "logits_all" not in captured
+    llama_cpp_backend.load_llama_cpp(BackendConfig(model="m", threads=2, context=2048, speculative=True))
+    assert captured["draft_model"] is not None and captured["logits_all"] is True
+
+
+def test_embedder_batch_threads_are_opt_in(monkeypatch, tmp_path):
+    from neuracpu import rag_engine
+
+    captured = {}
+    monkeypatch.setattr(rag_engine, "Llama", lambda **kwargs: captured.update(kwargs) or object())
+    monkeypatch.setattr(rag_engine, "get_model_path", lambda key: tmp_path / "m.gguf")
+    plain = rag_engine.LocalRAGEngine(cache_file=tmp_path / "a.npz")
+    plain._init_embedder()
+    assert captured["n_threads_batch"] is None
+    limited = rag_engine.LocalRAGEngine(cache_file=tmp_path / "a.npz", embedding_batch_threads=8)
+    limited._init_embedder()
+    assert captured["n_threads_batch"] == 8
+    assert limited.embedding_id == plain.embedding_id  # 埋め込みは同じなので、索引は作り直さない
 
 
 @pytest.mark.parametrize("url", ["http://127.0.0.1:8080/v1", "http://localhost:11434/v1", "http://[::1]:8080/v1"])

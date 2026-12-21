@@ -673,13 +673,19 @@ def rerank_service(tmp_path, monkeypatch):
 
     class Reranker:
         value = 0.0
+        best = ""  # この言葉を含む箇所を一番にする
+        calls = 0
+        loaded = []
 
-        def __init__(self, *_, **__):
-            pass
+        def __init__(self, *_, model_key=None, **__):
+            type(self).loaded.append(model_key)
 
-        def score(self, query, documents):
+        def score(self, query, documents, batch_size=8):
+            type(self).calls += 1
             if self.value is None:
                 raise RuntimeError("採点の失敗")
+            if self.best:
+                return [self.value if self.best in text else self.value - 9 for text in documents]
             return [self.value - index for index in range(len(documents))]
 
     monkeypatch.setattr(cpu_reranker, "CPUCrossEncoder", Reranker)
@@ -741,3 +747,63 @@ def test_missing_reranker_packages_name_the_command(tmp_path, monkeypatch, capsy
     assert stopped.value.code == 3
     err = capsys.readouterr().err
     assert server.MISSING_DEPENDENCY in err and "uv sync --extra rerank" in err
+
+
+def test_profile_chooses_the_reranker(rerank_service):
+    rerank_service(min_rerank=-3.0)
+    rerank_service(min_rerank=-2.0, reranker="japanese-xsmall")
+    assert rerank_service.reranker.loaded == ["BAAI/bge-reranker-v2-m3-int8", "japanese-xsmall"]
+
+
+def test_rerank_order_moves_the_best_passage_first(rerank_service, tmp_path):
+    for name in "bc":  # 元の順位も少し混ぜるので、紛らわしい資料が多いと1位にはならない
+        (tmp_path / f"{name}.md").write_text(f"# ポートの話 {name}\nポートは ポートは {name} の説明です。\n", encoding="utf-8")
+    sources = [tmp_path / f"{name}.md" for name in "abc"]
+
+    def search(**profile):
+        service = rerank_service(min_rerank=-3.0, **profile)
+        service.sources = sources
+        service.rag.index_roots(sources)
+        rerank_service.reranker.calls = 0
+        return service, service.search_local("ポートは？", 700, 1)
+
+    rerank_service.reranker.best = "18765"
+    _, plain = search()
+    assert plain == []  # 1位の箇所だけを採点し、答えの箇所には届かない
+    service, ordered = search(rerank_order=True)
+    assert "18765" in ordered[0]["text"] and ordered[0]["rerank"] == 0.0
+    assert rerank_service.reranker.calls == 1  # 並べ替えの点数を、判定にも使う
+    rerank_service.reranker.value = None  # 採点に失敗しても、元の順位と類似度で続ける
+    assert service.search_local("ポートは？", 700, 1)
+    assert service.reranker is not None
+
+
+def test_reranker_settings_are_checked(tmp_path):
+    from neuracpu.cpu_reranker import CPUCrossEncoder
+    from neuracpu.search_profile import RERANKER_KEYS, SearchProfile, load_search_profile
+
+    assert RERANKER_KEYS == (*CPUCrossEncoder.MODELS, *CPUCrossEncoder.PINNED)
+    before = load_search_profile(write_profile(tmp_path, "min_rerank = -2.0\n"))
+    default = load_search_profile(write_profile(tmp_path, f'min_rerank = -2.0\nreranker = "{RERANKER_KEYS[0]}"\n'))
+    assert default.cache_id == before.cache_id  # 既定と同じなら、今までの索引を使える
+    small = load_search_profile(
+        write_profile(tmp_path, 'min_rerank = -2.0\nreranker = "japanese-xsmall"\nrerank_order = true\n'))
+    assert (small.reranker, small.rerank_order) == ("japanese-xsmall", True)
+    assert len({before.cache_id, small.cache_id, SearchProfile(min_rerank=-2.0, rerank_order=True).cache_id}) == 3
+    for bad in ('min_rerank = -2.0\nreranker = "x"\n', "min_rerank = -2.0\nrerank_order = 1\n",
+                'reranker = "japanese-xsmall"\n', "rerank_order = true\n"):
+        with pytest.raises(ValueError, match="rerank"):
+            load_search_profile(write_profile(tmp_path, bad))
+
+
+def test_a_wrong_reranker_file_is_removed(tmp_path, monkeypatch):
+    from neuracpu import cpu_reranker
+
+    spec = {"repo_id": "x/y", "revision": "r", "files": {
+        role: {"filename": f"{role}.bin", "size": 2, "sha256": None} for role in ("model", "tokenizer")}}
+    contents = {"model.bin": b"ok", "tokenizer.bin": b"bad"}
+    monkeypatch.setattr(cpu_reranker, "hf_hub_download",
+                        lambda repo, name, revision, local_dir: (local_dir / name).write_bytes(contents[name]))
+    with pytest.raises(RuntimeError, match="tokenizer.bin"):
+        cpu_reranker.CPUCrossEncoder._fetch_pinned(spec, tmp_path)
+    assert (tmp_path / "model.bin").exists() and not (tmp_path / "tokenizer.bin").exists()

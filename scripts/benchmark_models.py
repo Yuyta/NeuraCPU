@@ -91,7 +91,7 @@ def main():
             continue
         for thread_count in thread_counts:
             draft = LlamaPromptLookupDecoding(max_ngram_size=2, num_pred_tokens=4) if args.speculative and LlamaPromptLookupDecoding else None
-            kwargs = {"model_path": str(model_path), "n_threads": thread_count, "n_ctx": args.context,
+            kwargs = {"model_path": str(model_path), "n_threads": thread_count, "n_threads_batch": thread_count, "n_ctx": args.context,
                       "n_batch": 256, "n_ubatch": 128, "n_gpu_layers": 0, "verbose": False}
             if draft:
                 kwargs["draft_model"] = draft

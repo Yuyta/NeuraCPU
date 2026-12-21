@@ -20,7 +20,7 @@ POST /search {"kind": "combine", "query": "...", "max_chars": 900, "web_sources"
 POST /embed {"texts": ["...", ...]} -> {"ok": true, "embedding_id": "<id>", "vectors": [[...], ...]}
 POST /verify {"claims": ["...", ...], "evidence": ["...", ...]}（--verifier で起動した時だけ）
   -> {"ok": true, "verifier_id": "<id>", "results": [{"supported": 0.91, "contradicted": 0.03, "evidence_index": 1}, ...]}
-GET /health -> {"ok": true, "api": "1.3", "features": ["profile", "serve", "heading", "rerank", "web_sources", "combine", "embed", "web_score", "verify"],
+GET /health -> {"ok": true, "api": "1.4", "features": ["profile", "serve", "heading", "rerank", "rerank_models", "web_sources", "combine", "embed", "web_score", "verify"],
                 "profile": "<id>", "embedding_id": "<id>", "verifier_id": "<id>", "chunks": 25, "web": "wikipedia"}
 """
 
@@ -38,6 +38,7 @@ from typing import Dict, List
 
 from .passages import best_passages, evidence_heading, line_range, select_evidence
 from .search_profile import (
+    DEFAULT_RERANKER,
     DEFAULT_SEARCH_PROFILE,
     SearchProfile,
     is_relevant,
@@ -52,14 +53,15 @@ from .web_sources import default_web, requested_sources, source_names, WebSource
 # 1.2: POST /embed、/health の embedding_id、手元の資料の結果の heading・heading_id、
 #      Web の検索の min_dense・dense と web_sources、プロファイルの min_rerank を追加
 # 1.3: POST /verify と /health の verifier_id を追加（serve --verifier の時だけ）
-API_VERSION = "1.3"
+# 1.4: プロファイルの reranker と rerank_order を追加
+API_VERSION = "1.4"
 # /health で知らせる、この NeuraCPU で使える機能。
 # profile: --profile を受け付ける。serve: python -m neuracpu serve（--instance・--data-dir）で起動できる
 # heading: 手元の資料の結果に見出し（heading・heading_id）が付く
-# rerank: プロファイルの min_rerank を受け付ける
+# rerank: プロファイルの min_rerank を受け付ける。rerank_models: reranker と rerank_order も受け付ける
 # web_sources: Web の検索で web_sources を受け付ける（選べる名前は /health の web_sources）
 # combine: kind に "combine" を受け付け、手元の資料と Web をまとめて返す
-FEATURES = ("profile", "serve", "heading", "rerank", "web_sources", "combine")
+FEATURES = ("profile", "serve", "heading", "rerank", "rerank_models", "web_sources", "combine")
 # 埋め込みモデルが使える時だけ足す機能。
 # embed: POST /embed。web_score: Web の検索で min_dense を受け付け、質問との近さ（dense）を返す
 EMBEDDING_FEATURES = ("embed", "web_score")
@@ -186,6 +188,7 @@ class Service:
         profile: SearchProfile = DEFAULT_SEARCH_PROFILE,
         embedding_model_key: str = "bge-m3",
         verifier_key: str | None = None,
+        batch_threads: int | None = None,
     ):
         # 重い依存（numpy・llama-cpp-python）はここで読む。テストや他のアプリが関数だけを使えるように
         from . import document_sources
@@ -203,7 +206,8 @@ class Service:
                                   embedding_model_key=embedding_model_key,
                                   chunk_size=profile.chunk_chars,
                                   chunk_overlap=profile.chunk_overlap,
-                                  chunk_align=profile.chunk_align)
+                                  chunk_align=profile.chunk_align,
+                                  embedding_batch_threads=batch_threads)
         self.lock = FairLock()
         started = time.perf_counter()
         if self.sources:
@@ -212,19 +216,19 @@ class Service:
         # /health に答える前にモデルを読み込む。CPU が混んでいる時、最初の検索だけが使う側の
         # 待ち時間を超えることがあった（2026-12-13）
         self.rag.warm_up()
-        self.reranker = self._load_reranker(threads) if profile.min_rerank is not None else None
+        self.reranker = self._load_reranker(threads, profile.reranker) if profile.min_rerank is not None else None
         self.verifier = self._load_verifier(verifier_key, threads) if verifier_key else None
         self.web = default_web()
         self.web_sources = WebSources(self.web)
 
     @staticmethod
-    def _load_reranker(threads: int):
+    def _load_reranker(threads: int, model_key: str = DEFAULT_RERANKER):
         """準備完了の前に reranker を読み込む（なければ取得する）。失敗しても検索は今までの判定で続ける"""
         from .cpu_reranker import CPUCrossEncoder
         from .paths import MODELS_DIR
 
         try:
-            reranker = CPUCrossEncoder(MODELS_DIR / "reranker", threads=threads)
+            reranker = CPUCrossEncoder(MODELS_DIR / "reranker", model_key=model_key, threads=threads)
             reranker.score("準備", ["準備"])
             return reranker
         except Exception as error:
@@ -259,7 +263,10 @@ class Service:
         """見つかった箇所に答えがありそうか。reranker を使う時は、各箇所に点数（rerank）も付ける"""
         if self.reranker is not None:
             try:
-                scores = self.reranker.score(query, [result["text"] for result in results])
+                # 並べ替え（rerank_order）で採点した箇所は、もう一度採点しない
+                scores = ([result["rerank_score"] for result in results]
+                          if all("rerank_score" in result for result in results)
+                          else self.reranker.score(query, [result["text"] for result in results]))
             except Exception as error:
                 print(f"[neuracpu] reranker の採点に失敗したので、類似度で判定します: {error}", flush=True)
             else:
@@ -272,7 +279,8 @@ class Service:
         with self.lock:
             if self.sources:
                 self.rag.refresh_if_changed(self.sources, interval_seconds=30)
-            results = self.rag.search(query, top_k=top_k, candidate_k=40)
+            results = self.rag.search(query, top_k=top_k, candidate_k=40,
+                                      reranker=self.reranker if self.profile.rerank_order else None)
             # 一番よく合う箇所でも弱ければ、資料には答えがないとみなす（Agent は Web を調べる）
             if results and not self._has_answer(query, results):
                 return []
@@ -546,12 +554,20 @@ def parse_args(argv=None):
     parser.add_argument("--port", type=int, default=18765)
     parser.add_argument("--threads", type=int, default=4)
     parser.add_argument(
+        "--batch-threads",
+        type=int,
+        default=None,
+        help="埋め込みの計算に使うスレッド数（省略時は全部の論理 CPU）。論理 CPU の 2/3 ほどにすると、速さをほぼ保って CPU 使用率が下がる",
+    )
+    parser.add_argument(
         "--owner-pid",
         type=int,
         default=None,
         help="このプロセスが終わったら検索サーバーも止まる（使う側が落ちてもポートを掴み続けないため）",
     )
     args = parser.parse_args(argv)
+    if args.batch_threads is not None and args.batch_threads < 1:
+        parser.error("--batch-threads は1以上にしてください")
     if not INSTANCE_NAME.match(args.instance):
         parser.error("--instance は小文字の英数字・_・- の40文字までにしてください（先頭は英数字）")
     try:
@@ -631,7 +647,8 @@ def main(argv=None):
             raise SystemExit(3)
     cache = index_cache_path(args)
     cache.parent.mkdir(parents=True, exist_ok=True)
-    service = Service([Path(s) for s in args.source], cache, args.threads, profile, verifier_key=args.verifier)
+    service = Service([Path(s) for s in args.source], cache, args.threads, profile, verifier_key=args.verifier,
+                      batch_threads=args.batch_threads)
     server = ThreadingHTTPServer(("127.0.0.1", args.port), make_handler(service))
     if args.owner_pid:
         watch_owner(args.owner_pid, server.shutdown)

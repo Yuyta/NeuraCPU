@@ -40,9 +40,10 @@ class BackendConfig:
     model: str
     threads: int
     context: int
-    speculative: bool = True
+    speculative: bool = False
     spec: Optional[Dict[str, Any]] = None
     options: Dict[str, Any] = field(default_factory=dict)
+    batch_threads: Optional[int] = None  # 入力を読む時のスレッド数。None ならバックエンドの既定
 
 
 BackendFactory = Callable[[BackendConfig], ChatModel]

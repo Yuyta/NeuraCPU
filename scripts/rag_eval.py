@@ -16,6 +16,7 @@ from llama_cpp import Llama
 
 from neuracpu.model_manager import get_model_path  # noqa: E402
 from neuracpu.rag_engine import LocalRAGEngine  # noqa: E402
+from neuracpu.search_profile import DEFAULT_RERANKER, RERANKER_KEYS  # noqa: E402
 
 
 def _matches_any(text: str, terms: List[str]) -> bool:
@@ -39,7 +40,7 @@ def main():
     parser.add_argument("--context", type=int, default=4096)
     parser.add_argument("--no-dense", action="store_true")
     parser.add_argument("--reranker", action="store_true")
-    parser.add_argument("--reranker-model", default="BAAI/bge-reranker-v2-m3-int8")
+    parser.add_argument("--reranker-model", default=DEFAULT_RERANKER, choices=RERANKER_KEYS)
     parser.add_argument("--dense-threshold", type=float, default=0.27)
     parser.add_argument("--output", default="docs/rag_eval_results.json")
     args = parser.parse_args()
