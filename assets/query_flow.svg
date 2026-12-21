@@ -112,20 +112,20 @@
 <text x="698" y="644" font-size="12" fill="#6B7280">--dense-threshold</text>
 <text x="698" y="663" font-size="12" fill="#6B7280">で調整</text>
 <path d="M652,618 L684,618" fill="none" stroke="#4B5563" stroke-width="1.6" marker-end="url(#a)"/>
-<rect x="880" y="560" width="140" height="116" rx="10" fill="#FFFFFF" stroke="#B8BEC7" stroke-width="1.6"/>
-<text x="892" y="584" font-size="13.5" font-weight="700" fill="#111827">reranker</text>
-<text x="892" y="606" font-size="12" fill="#374151">任意（--reranker）</text>
-<text x="892" y="625" font-size="12" fill="#374151">上位 24 件を採点</text>
-<text x="892" y="644" font-size="12" fill="#6B7280">RRF で再統合</text>
-<text x="892" y="663" font-size="12" fill="#6B7280">失敗時は外して継続</text>
-<path d="M846,618 L878,618" fill="none" stroke="#4B5563" stroke-width="1.6" marker-end="url(#a)"/>
+<rect x="870" y="560" width="160" height="116" rx="10" fill="#FFFFFF" stroke="#B8BEC7" stroke-width="1.6"/>
+<text x="882" y="584" font-size="13.5" font-weight="700" fill="#111827">reranker（任意）</text>
+<text x="882" y="606" font-size="12" fill="#374151">CLI: --reranker</text>
+<text x="882" y="625" font-size="12" fill="#374151">serve: rerank_order</text>
+<text x="882" y="644" font-size="12" fill="#374151">上位 24 件を採点し再統合</text>
+<text x="882" y="663" font-size="12" fill="#6B7280">失敗時は元の順位で継続</text>
+<path d="M846,618 L868,618" fill="none" stroke="#4B5563" stroke-width="1.6" marker-end="url(#a)"/>
 <rect x="1054" y="560" width="124" height="116" rx="10" fill="#E8F6EE" stroke="#2E9E5B" stroke-width="1.6"/>
 <text x="1066" y="584" font-size="13.5" font-weight="700" fill="#111827">選ぶ</text>
 <text x="1066" y="606" font-size="12" fill="#374151">1 資料 2 件まで</text>
 <text x="1066" y="625" font-size="12" fill="#374151">上位 k 件</text>
 <text x="1066" y="644" font-size="12" fill="#6B7280">[local:N]＋出典</text>
 <text x="1066" y="663" font-size="12" fill="#6B7280">パスと行番号</text>
-<path d="M1020,618 L1052,618" fill="none" stroke="#4B5563" stroke-width="1.6" marker-end="url(#a)"/>
+<path d="M1030,618 L1052,618" fill="none" stroke="#4B5563" stroke-width="1.6" marker-end="url(#a)"/>
 <text x="1116" y="712" font-size="12" font-weight="600" fill="#1F2937" text-anchor="middle">→ CLI は根拠として LLM へ</text>
 <text x="28" y="770" font-size="13.5" font-weight="700" fill="#374151" text-anchor="start">検索サーバー（neuracpu serve）の kind: local の場合（他のアプリ向け。LLM は使わない）</text>
 <rect x="1010" y="786" width="168" height="114" rx="10" fill="#E8F6EE" stroke="#2E9E5B" stroke-width="1.6"/>
@@ -133,7 +133,7 @@
 <text x="1022" y="832" font-size="12" fill="#374151">上位 1 件が</text>
 <text x="1022" y="851" font-size="12" fill="#374151">cos ≥ 0.62、または</text>
 <text x="1022" y="870" font-size="12" fill="#374151">cos ≥ 0.5 かつ BM25 ≥ 11</text>
-<text x="1022" y="889" font-size="12" fill="#6B7280">min_rerank で厳しくできる</text>
+<text x="1022" y="889" font-size="12" fill="#6B7280">min_rerank: 点数で判定</text>
 <rect x="790" y="786" width="190" height="114" rx="10" fill="#E8F6EE" stroke="#2E9E5B" stroke-width="1.6"/>
 <text x="802" y="810" font-size="13.5" font-weight="700" fill="#111827">要点だけ抽出</text>
 <text x="802" y="832" font-size="12" fill="#374151">質問と重なる行＋次の行</text>

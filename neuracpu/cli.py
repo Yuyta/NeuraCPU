@@ -20,8 +20,18 @@ from .llm import add_backend_arguments, available_backends
 from .model_manager import DEFAULT_EMBEDDING_MODEL, DEFAULT_MODEL, MODEL_CATALOG
 from .paths import DOCS_DIR
 from .rag_engine import LocalRAGEngine
+from .search_profile import DEFAULT_RERANKER, RERANKER_KEYS
 from .session import AssistantSession, SessionSettings, collect_roots, load_model
 from .tasks import run_request
+
+
+def default_batch_threads() -> int:
+    """入力を読む時と埋め込みの計算のスレッド数。
+
+    全部の論理 CPU を使っても、2/3 ほどの時と速さはほぼ変わらず、CPU 使用率だけが上がる（SPEC.md「7.2」）
+    """
+    count = os.cpu_count() or 4
+    return max(min(4, count), count * 2 // 3)
 
 
 def parse_args(argv=None):
@@ -37,25 +47,29 @@ def parse_args(argv=None):
     parser.add_argument("--web", action="store_true", help="Web検索を有効にする (BRAVE_SEARCH_API_KEYが必要)")
     parser.add_argument("--threads", type=int, default=min(4, os.cpu_count() or 4),
                         help="推論スレッド数。Pコア固定ではありません。1/2/4/6/8/12で実機比較してください")
+    parser.add_argument("--batch-threads", type=int, default=default_batch_threads(),
+                        help="入力（指示と根拠）を読む時と、埋め込みの計算のスレッド数。既定は論理CPUの約2/3")
     parser.add_argument("--context", type=int, default=4096, help="コンテキスト長 (既定4096)")
     add_backend_arguments(parser)
-    parser.add_argument("--no-speculative", action="store_true", help="Prompt Lookup投機的デコードを無効化")
+    parser.add_argument("--speculative", action=argparse.BooleanOptionalAction, default=False,
+                        help="Prompt Lookup投機的デコード (既定無効)。入力の書き写しが多いコードの修正では速くなるが、"
+                             "資料への質問では遅くなり、メモリを約2.3GB多く使う")
     parser.add_argument("--no-dense", action="store_true", help="埋め込みモデルをロードせず、語彙検索と完全一致のみ使用")
     parser.add_argument("--dense-threshold", type=float, default=0.27, help="Cosine similarityの最小値。評価データで調整してください")
     parser.add_argument("--embedding-model", default=DEFAULT_EMBEDDING_MODEL,
                         help="Dense検索の埋め込みモデルキー (変えると索引の埋め込みは作り直されます)")
     parser.add_argument("--reranker", action="store_true", help="任意の日本語対応CPU Cross-Encoder rerankerを有効化 (初回モデル取得あり)")
-    parser.add_argument("--reranker-model", default="BAAI/bge-reranker-v2-m3-int8",
-                        help="FastEmbed Cross-Encoder model key")
+    parser.add_argument("--reranker-model", default=DEFAULT_RERANKER, choices=RERANKER_KEYS,
+                        help="--reranker のモデル。japanese-xsmall は日本語専用で、小さく速い")
     return parser.parse_args(argv)
 
 
 def settings_from_args(args) -> SessionSettings:
-    known = {"model", "deep_model", "backend", "project", "source", "rag", "web", "threads", "context", "no_speculative",
+    known = {"model", "deep_model", "backend", "project", "source", "rag", "web", "threads", "batch_threads", "context", "speculative",
              "no_dense", "dense_threshold", "embedding_model", "reranker", "reranker_model"}
     return SessionSettings(
-        model=args.model, threads=args.threads, context=args.context,
-        speculative=not args.no_speculative, backend=args.backend, deep_model=args.deep_model,
+        model=args.model, threads=args.threads, batch_threads=args.batch_threads, context=args.context,
+        speculative=args.speculative, backend=args.backend, deep_model=args.deep_model,
         backend_options={key: value for key, value in vars(args).items() if key not in known},
         rag_enabled=args.rag, extra_sources=list(args.source), web_enabled=args.web)
 
@@ -64,6 +78,8 @@ def main():
     args = parse_args()
     if args.threads < 1:
         raise SystemExit("--threads は1以上にしてください")
+    if args.batch_threads < 1:
+        raise SystemExit("--batch-threads は1以上にしてください")
     if args.context < 1024:
         raise SystemExit("--context は1024以上にしてください")
 
@@ -86,7 +102,8 @@ def main():
                          embedding_model_key=args.embedding_model,
                          enable_dense=not args.no_dense,
                          reranker_model_key=args.reranker_model if args.reranker else None,
-                         dense_min_score=args.dense_threshold)
+                         dense_min_score=args.dense_threshold,
+                         embedding_batch_threads=args.batch_threads)
     if roots:
         rag.index_roots(roots)
     print(f"[Ready] 初期化 {time.time() - t0:.1f}s / indexed chunks={len(rag.chunks)}")

@@ -37,7 +37,7 @@ NeuraCPU は、**GPU を使わず CPU だけで動くローカル AI アシス�
 | ハイブリッド検索 | `neuracpu/rag_engine.py` | 差分索引、BM25・BGE-M3・構造リンクを RRF で統合 |
 | 資料の探索・抽出 | `neuracpu/document_sources.py` | 対象ファイルの探索、PDF/Office/HTML などからの文字の抽出、登録した資料の保存 |
 | コードの分割 | `neuracpu/code_index.py` | Python は AST、他の言語は宣言で関数・クラス単位に分割し、参照する識別子を記録 |
-| reranker（任意） | `neuracpu/cpu_reranker.py` | ONNX の Cross-Encoder（BGE reranker v2 m3）で上位候補を採点 |
+| reranker（任意） | `neuracpu/cpu_reranker.py` | ONNX の Cross-Encoder（BGE reranker v2 m3 か、日本語専用の小さな japanese-xsmall）で上位候補を採点 |
 | 主張の確かめ（任意） | `neuracpu/nli_verifier.py` | 主張が根拠から言えるかを、多言語の NLI（mDeBERTa、ONNX）で採点する（検索サーバーの `POST /verify`。`--verifier` で起動した時だけ読み込む） |
 | Web 検索 | `neuracpu/web_search.py` | Brave Search API と、公開 HTTPS ページの本文取得 |
 | 検索サーバー | `neuracpu/search_server.py`（起動は `python -m neuracpu serve`） | 他のアプリ向けに検索だけを HTTP で提供（LLM は使わない） |
@@ -92,13 +92,13 @@ NeuraCPU/
 
 ### 3.1 CLI の起動
 
-1. 引数を確かめる（`--threads` は 1 以上、`--context` は 1024 以上）。
+1. 引数を確かめる（`--threads` と `--batch-threads` は 1 以上、`--context` は 1024 以上）。
 2. 検索対象のルートを決める: `docs/`（`--no-rag` で外す）＋ `docs/sources.json` に登録した資料（存在するものだけ）＋ `--source`（今回だけ）＋ `--project`。重複は除く。
 3. LLM を読み込む。バックエンドは `--backend` の指定 → モデル一覧の `backend` → `llama.cpp` の順に決める。
-   - llama.cpp: `n_gpu_layers=0`（CPU のみ）、`n_batch=256`、`n_ubatch=128`。既定で Prompt Lookup 投機的デコード（`max_ngram_size=2`、`num_pred_tokens=4`、`logits_all=True`）を使う。`--no-speculative` で外す。
+   - llama.cpp: `n_gpu_layers=0`（CPU のみ）、`n_batch=256`、`n_ubatch=128`。生成は `--threads`、入力を読む時は `--batch-threads`（`n_threads_batch`）のスレッドを使う。`--speculative` の時だけ Prompt Lookup 投機的デコード（`max_ngram_size=2`、`num_pred_tokens=4`、`logits_all=True`）を使う。
    - BitNet: `--backend bitnet` で BitNet.cpp の `llama-server` を `127.0.0.1:<--bitnet-port>` に `-ngl 0` で起動する。
    - OpenAI 互換サーバー: `--backend openai-compatible` で、手元で動いている llama-server・Ollama・LM Studio などへ `--server-url`（loopback のみ）で接続する。`--model` はサーバー上のモデル名（一覧の `server_model` があればそれ）。
-4. `LocalRAGEngine` を作り（埋め込みのスレッド数は `min(--threads, 4)`、キャッシュは `docs/knowledge_cache.npz`）、全ルートを索引する。
+4. `LocalRAGEngine` を作り（埋め込みの計算のスレッド数は `--batch-threads`、キャッシュは `docs/knowledge_cache.npz`）、全ルートを索引する。
 5. `--project` があれば構成ツリーを作り、`/apply` を使えるようにする。
 
 ### 3.2 1回の質問
@@ -128,7 +128,7 @@ NeuraCPU/
 3. **構造リンク**: 各順位の上位 8 件のうち、語の一致があるか類似度がしきい値以上のものを起点に、その記号を参照する／その参照先であるコードのチャンクを 1 段だけ加える（重み 0.45）。
 4. **RRF**: 順位を `重み / (60 + 順位)` で足し合わせる。尺度の違うスコアを直接足さない。
 5. **弱い候補を外す**: 語の一致が無く、類似度が `--dense-threshold`（既定 0.27）未満で、構造リンクも無い候補は除く。
-6. **reranker（任意）**: `--reranker` の時、上位 24 件（候補数が少なければその数）を Cross-Encoder で採点し、元の順位（重み 0.35）と採点の順位（重み 1.0）を RRF で統合する。失敗したら reranker を外して続ける。
+6. **reranker（任意）**: CLI の `--reranker` か、検索サーバーのプロファイルの `rerank_order` の時、上位 24 件（候補数が少なければその数）を Cross-Encoder で採点し、元の順位（重み 0.35）と採点の順位（重み 1.0）を RRF で統合する。失敗したら元の順位で続ける。
 7. **選ぶ**: 1 つのファイルから最大 2 件、合計 `top_k` 件。結果には `local:<番号>` の ID、出典のパス、位置、各スコアが付く。
 
 ### 3.5 Web 検索（`WebSearch`）
@@ -142,7 +142,7 @@ NeuraCPU/
 他のアプリ（会話アプリなど）が、NeuraCPU のモジュールを読まずに検索だけを使うためのサーバーです。LLM は読み込まず、回答は呼び出し側が作ります。
 
 - `127.0.0.1` だけで待ち受ける。索引は 250 字・重なり 60 字で細かく切る（1 ファイル 2 件までの制限の中で、1 冊のマニュアルから多くの箇所を拾うため）。変更検知の再索引も同じ大きさで切る。
-- **ローカル検索**: 上位 `top_k` 件（1〜8、既定 3、候補 40）。最上位の結果が「類似度 ≥ 0.62、または 類似度 ≥ 0.5 かつ BM25 ≥ 11」を満たさなければ、資料に答えは無いとみなして空の結果を返す（呼び出し側は Web を調べられる）。満たせば、上位から順に残りの字数を配分し（1 位は 3 件以上ある時に半分）、質問と語が重なる行とその次の行だけを抜き出す。Markdown の見出しは続く本文とつなぎ、前の箇所で渡した行は繰り返さない。Markdown と HTML の資料では、抜き出した文がどの見出しの下にあるか（`heading`）も返す。1つの箇所が複数の節にまたがる時は、抜き出した文が質問と一番よく重なる節を選ぶ。見出しを調べても、索引の本文・埋め込み・順位は変わらない。
+- **ローカル検索**: 上位 `top_k` 件（1〜8、既定 3、候補 40）。最上位の結果が「類似度 ≥ 0.62、または 類似度 ≥ 0.5 かつ BM25 ≥ 11」を満たさなければ、資料に答えは無いとみなして空の結果を返す（呼び出し側は Web を調べられる）。プロファイルに `min_rerank` があれば、この判定の代わりに reranker の点数で決め、`rerank_order` もあれば、その前に上位 24 件を並べ替える（[4.3](#43-検索サーバーの-http-api)）。満たせば、上位から順に残りの字数を配分し（1 位は 3 件以上ある時に半分）、質問と語が重なる行とその次の行だけを抜き出す。Markdown の見出しは続く本文とつなぎ、前の箇所で渡した行は繰り返さない。Markdown と HTML の資料では、抜き出した文がどの見出しの下にあるか（`heading`）も返す。1つの箇所が複数の節にまたがる時は、抜き出した文が質問と一番よく重なる節を選ぶ。見出しを調べても、索引の本文・埋め込み・順位は変わらない。
 - **Web 検索**: `BRAVE_SEARCH_API_KEY` があれば Brave、無ければ日本語版 Wikipedia。Wikipedia は 1 秒に 1 回まで、同じ質問は 128 件まで覚え、429 が返ったら 120 秒問い合わせない。質問から「について調べて」などの言い回しを外し、全文検索の 1 位と題名の候補（「将棋の駒」など）の記事を使う（実際に本文が返るのは1記事。[9](#9-既知の制約と今後の課題)）。
 - **Web の結果の関係の有無**: 要求に `min_dense` がある時だけ、質問と記事（題名と冒頭の 300 字）の埋め込みの近さを測り、それより遠い記事を外す。既定では測らない（記事ごとに埋め込みの計算が1回増え、Web だけを使うサーバーでもモデルを読み込むため）。
 - **Web の検索先を選ぶ（`web_sources`）**: 要求に検索先の名前を並べた時だけ、上の Web 検索の代わりに使う。どれも API キーは要らない（`brave` を除く）。
@@ -202,16 +202,17 @@ uv run python main.py [オプション]
 | `--rag` / `--no-rag` | 有効 | 組み込みの `docs/` を検索するか |
 | `--web` | 無効 | 時事的な質問で自動的に Web 検索する（`BRAVE_SEARCH_API_KEY` が必要） |
 | `--threads` | `min(4, CPU数)` | 推論スレッド数（P コアへの固定ではない） |
+| `--batch-threads` | 論理 CPU 数の約 2/3（4 以上） | 入力（指示と根拠）を読む時と、埋め込みの計算のスレッド数。`--threads` が効くのは、1 トークンずつの生成だけ（[7.2](#72-計測結果の要約)） |
 | `--context` | `4096` | コンテキスト長（1024 以上） |
 | `--bitnet-root` / `--bitnet-model` | 環境変数 | BitNet.cpp のフォルダと I2_S の GGUF |
 | `--bitnet-port` | `18080` | BitNet サーバーのポート（loopback） |
 | `--server-url` | `NEURACPU_SERVER_URL`、無ければ `http://127.0.0.1:8080/v1` | `openai-compatible` の接続先（loopback 以外は拒否） |
-| `--no-speculative` | なし | Prompt Lookup 投機的デコードを使わない |
+| `--speculative` / `--no-speculative` | 無効 | Prompt Lookup 投機的デコードを使うか。入力の書き写しが多いコードの修正では速くなるが、資料への質問では遅くなり、メモリを約 2.3 GB 多く使う（[7.2](#72-計測結果の要約)） |
 | `--no-dense` | なし | 埋め込みモデルを読まず、語の検索と構造リンクだけにする |
 | `--dense-threshold` | `0.27` | 類似度の下限 |
 | `--embedding-model` | `bge-m3` | Dense 検索の埋め込みモデルのキー（変えると埋め込みは作り直される） |
 | `--reranker` | 無効 | CPU reranker を使う（`uv sync --extra rerank` が必要、初回にモデル取得） |
-| `--reranker-model` | `BAAI/bge-reranker-v2-m3-int8` | `BAAI/bge-reranker-v2-m3-q4f16` も選べる |
+| `--reranker-model` | `BAAI/bge-reranker-v2-m3-int8` | `BAAI/bge-reranker-v2-m3-q4f16` と、日本語専用で小さく速い `japanese-xsmall` も選べる |
 
 ### 4.2 CLI のコマンド
 
@@ -262,7 +263,8 @@ uv run --project <NeuraCPU の場所> --no-sync python -X utf8 -m neuracpu serve
 | `--verifier` | なし。`mdeberta-nli` を書くと `POST /verify` を使える（1.3 から）。`uv sync --extra rerank` と、初回の約 339 MB の取得が要る（取得と読み込みは `/health` に答える前）。約 600〜850 MB のメモリを余分に使う。読み込めなければ `/verify` だけ使えず、検索は続ける |
 | `--owner-pid` | なし。指定するとそのプロセスが終わった時に止まる |
 | `--port` | `18765` |
-| `--threads` | `4`（埋め込みのスレッド数） |
+| `--threads` | `4`（reranker と判定モデルのスレッド数。埋め込みの計算には効かない） |
+| `--batch-threads` | なし（埋め込みの計算に、全部の論理 CPU を使う）。論理 CPU 数の 2/3 ほどを書くと、速さをほぼ保って CPU 使用率が下がる。埋め込みの値は変わらず、索引の作り直しも要らない |
 
 起動に失敗した時の出力（呼び出し側はこの文言で利用者への案内を決める）:
 
@@ -300,15 +302,18 @@ uv run --project <NeuraCPU の場所> --no-sync python -X utf8 -m neuracpu ollam
 | `table_cells` | `false` | HTML表のセルを区切る。省略時は従来互換として `NEURACPU_TABLE_CELLS` を参照 |
 | `chunk_align` | `false` | 次のチャンクを文（行）の頭から始める。NeuraCPU の資料では効果がなかった（[7.2](#72-計測結果の要約)）。`false` の時は設定の ID に入らない |
 | `min_rerank` | なし | 数を書くと、「資料に答えがあるか」を上の3つのしきい値の代わりに reranker の点数で決める。上位の箇所の最高点がこの値に満たなければ空を返す。目安は `-3.0`（[7.2](#72-計測結果の要約)）。`uv sync --extra rerank` と、初回の約 571 MB の取得が要る（取得と読み込みは `/health` に答える前）。約 840 MB のメモリと、1回の検索で約 0.8 秒が余分にかかる。読み込みや採点に失敗したら、3つのしきい値で続ける。書かない時は設定の ID に入らない |
+| `reranker` | `BAAI/bge-reranker-v2-m3-int8` | `min_rerank` の判定に使うモデル（1.4 から。`min_rerank` と一緒に書く）。`japanese-xsmall` は日本語専用で、取得は約 44 MB、メモリは約 164 MB、余分な時間は約 0.06 秒。点数の尺度が違い、`min_rerank` の目安は `-2.0`（[7.2](#72-計測結果の要約)）。既定の時は設定の ID に入らない |
+| `rerank_order` | `false` | 上位 24 件を reranker の点数で並べ替えてから `top_k` 件を選ぶ（1.4 から。`min_rerank` と一緒に書く）。`combine` では使わない。`japanese-xsmall` で1回の検索に約 0.5 秒が余分にかかる。bge では約 6 秒かかる。`false` の時は設定の ID に入らない |
 
 `serve` の索引は、プロファイルの有無にかかわらず `<data-dir>/search/<instance>/index.<設定の ID>.npz` に置きます。検索結果の根拠文字数は起動設定ではなく、`POST /search` の `max_chars`（省略時700）で要求ごとに指定します。
 
-- `GET /health` → `{"ok": true, "api": "1.3", "features": ["profile", "serve", "heading", "rerank", "web_sources", "combine", "embed", "web_score", "verify"], "profile": "<id>", "embedding_id": "bge-m3-<12桁>", "verifier_id": "mdeberta-nli-<12桁>", "chunks": 25, "sources": ["manual.html"], "web": "wikipedia", "web_sources": ["weather", "exchange", "wikipedia", "hatena"], "index_seconds": 3.1}`
+- `GET /health` → `{"ok": true, "api": "1.4", "features": ["profile", "serve", "heading", "rerank", "rerank_models", "web_sources", "combine", "embed", "web_score", "verify"], "profile": "<id>", "embedding_id": "bge-m3-<12桁>", "verifier_id": "mdeberta-nli-<12桁>", "chunks": 25, "sources": ["manual.html"], "web": "wikipedia", "web_sources": ["weather", "exchange", "wikipedia", "hatena"], "index_seconds": 3.1}`
   - `api`: HTTP の約束の版。major（`1`）は互換性のない変更の時だけ上げる。使う側は major が違えば使わない。`api` がない古いサーバーは `1.0` とみなす
   - `features`: この NeuraCPU で使える機能。使う側は、使う前にここに名前があるかを見る
     - `profile`: `--profile` を受け付ける。`serve`: `python -m neuracpu serve` で起動できる
     - `heading`（1.2 から）: ローカルの結果に `heading`・`heading_id` が付く
     - `rerank`（1.2 から）: プロファイルの `min_rerank` を受け付ける（有効かどうかではない）
+    - `rerank_models`（1.4 から）: プロファイルの `reranker` と `rerank_order` を受け付ける（有効かどうかではない）
     - `web_sources`（1.2 から）: Web の検索で `web_sources` を受け付ける。選べる名前は `/health` の `web_sources`
     - `combine`（1.2 から）: `kind` に `"combine"` を使える。ない版に送ると `local` として扱われるので、先に確かめる
     - `embed`（1.2 から）: `POST /embed` が使える。`web_score`（1.2 から）: Web の検索で `min_dense` が使える。この2つは、埋め込みモデルが手元にない時や読み込めない時は入らない
@@ -391,7 +396,7 @@ uv run --project <NeuraCPU の場所> --no-sync python -X utf8 -m neuracpu ollam
 
 判定モデル（`--verifier mdeberta-nli`）は `MoritzLaurer/mDeBERTa-v3-base-xnli-multilingual-nli-2mil7` の ONNX INT8（約 339 MB）と tokenizer.json・config.json を、版 `b5113eb` と SHA-256 に固定して `models/verifier/` に取得します。MIT ライセンスです。
 
-reranker は `onnx-community/bge-reranker-v2-m3-ONNX` の INT8（約 571 MB）または q4f16 を、版 `6f5ff65` に固定して `models/reranker/` に取得します。取得元のリポジトリにライセンスの表記はなく、元のモデル `BAAI/bge-reranker-v2-m3` は Apache-2.0 です。BitNet.cpp は別にビルドし、I2_S のモデルを用意します（[Microsoft BitNet](https://github.com/microsoft/BitNet)）。
+reranker は `onnx-community/bge-reranker-v2-m3-ONNX` の INT8（約 571 MB）または q4f16 を、版 `6f5ff65` に固定して `models/reranker/` に取得します。取得元のリポジトリにライセンスの表記はなく、元のモデル `BAAI/bge-reranker-v2-m3` は Apache-2.0 です。`japanese-xsmall` は `hotchpotch/japanese-reranker-xsmall-v2` の ONNX INT8（約 37 MB）と tokenizer.json を、版 `de99fd2` と SHA-256 に固定して `models/reranker/japanese-xsmall/` に取得します。MIT ライセンスです。BitNet.cpp は別にビルドし、I2_S のモデルを用意します（[Microsoft BitNet](https://github.com/microsoft/BitNet)）。
 
 ### 4.6 拡張の入口
 
@@ -468,7 +473,7 @@ class SummaryTask(Task):
 | `scripts/bench_qa.py` | 検索付き回答の正確さと待ち時間。他のアプリの資料は `--qa-file`（`[[質問, [期待する語, ...]], ...]` の JSON）と `--source`、設定は `--profile`・`--system-file` で渡す | `.\.venv\Scripts\python.exe scripts\bench_qa.py` |
 | `scripts/bench_answer_styles.py` | 答え方（指示と根拠の組み合わせ、`--styles`）と LLM（`--models`）ごとの正解の数・時間・答えの長さ。答えは Ollama で作って保存し、`--analyze-only` で数え直せる | `uv run python scripts/bench_answer_styles.py` |
 | `scripts/bench_synthesis.py` | いくつもの資料を合わせないと答えられない質問（作った話の 66 問。比べる・新旧・食い違い・たどる・計算など）での、今までの答え方と長考の正解の数と時間。`--method retrieval` は LLM を使わず、資料がそろうかだけを見る。本物の Web は使わない | `uv run python scripts/bench_synthesis.py --split blind --model <Ollama のモデル>` |
-| `scripts/bench_search_profile.py` | 検索サーバーの設定ごとの当たり（`/search` と同じ処理で、上位に正解の資料が入るか・根拠に答えが入るか・「答えなし」の判定）、検索時間、索引の MB。LLM は使わない。`--chunks 250:60:align` で文の頭から切る比較、`--embed-max-tokens` で埋め込みの読む量の比較。資料は決まった版の NeuraCPU 自身の文書、質問は `scripts/search_qa.jsonl`（78問、うち答えなし40問、調整用と確認用に半分ずつ）。`--reranker` で `min_rerank` の値の比較 | `uv run python scripts/bench_search_profile.py` |
+| `scripts/bench_search_profile.py` | 検索サーバーの設定ごとの当たり（`/search` と同じ処理で、上位に正解の資料が入るか・根拠に答えが入るか・「答えなし」の判定）、検索時間、索引の MB。LLM は使わない。`--chunks 250:60:align` で文の頭から切る比較、`--embed-max-tokens` で埋め込みの読む量の比較。資料は決まった版の NeuraCPU 自身の文書、質問は `scripts/search_qa.jsonl`（78問、うち答えなし40問、調整用と確認用に半分ずつ）。`--reranker` で `min_rerank` の値の比較（`--reranker-model` でモデル、`--rerank-order` で並べ替え） | `uv run python scripts/bench_search_profile.py` |
 
 評価用の JSONL は 1 行 1 問で、`query`、`relevant_sources`（検索で出てほしいファイル名）、`expected_contains`（回答に含まれてほしい語）を持ちます。
 
@@ -486,14 +491,18 @@ class SummaryTask(Task):
 |---|---|---|
 | 検索の効果 | 資料にしか答えがない質問で、検索なしは 1/23 | 検索と根拠の絞り込みを中心にする |
 | 待ち時間 | 「読ませる量」（prefill）でほぼ決まる | 検索サーバーは要点だけを 700 字に収める |
-| Prompt Lookup・4 スレッド | 計測した PC では速くならない（Prompt Lookup で生成が 10.4 → 4.9 tok/s） | CLI の既定は変えていない（[9](#9-既知の制約と今後の課題)） |
+| Prompt Lookup | 切ると、資料に答える質問の全体の時間が 51.6 → 38.5 秒（根拠が短い時は 31.0 → 27.4 秒）、CPU 時間が 2〜3 割減る。全トークン分の出力を計算して持たなくなるためで、メモリも 4.5 → 2.1 GB になる。コードをほぼ書き写す依頼だけは、使う方が速い（14.5 → 11.6 秒） | CLI の既定で使わない。`--speculative` で選べる |
+| 入力を読む時と、埋め込みの計算のスレッド数 | 指定しないと、llama-cpp-python は全部の論理 CPU を使う（`--threads` は効かない）。10 コア・12 スレッドの PC で 12 → 8 にすると、512 トークンを読む時間は 12.8 → 13.2 秒、質問1つの埋め込みは 86 → 73 ms で、差はぶれの範囲。CPU 使用率は 82 → 65%、74 → 65%。4 では使用率は 33% になるが、読む時間が約 3 割延びる。埋め込みの値はどのスレッド数でも同じ | CLI の既定を論理 CPU 数の約 2/3 にする。検索サーバーは `--batch-threads` で選べるようにし、既定は変えない |
 | チャンクの大きさ | 検索サーバーでは 250 字が、根拠に答えの入る数が最も多い（38問中31問） | 250 字・重なり 60 字 |
 | 「答えなし」のしきい値 | 外せるのは話題の違う質問だけ | 0.5・11.0・0.62。使う側が自分の資料で測る |
 | 「答えなし」を reranker で決める | 同じ話題で答えのない質問を多く含む組で、空になるのが 13/40 → 30/40、答えを見つけるのが 26/38 → 28/38（`-3.0`、確認用の半分でも 6/20 → 14/20 と 12/19 → 14/19）。別のアプリの資料では変わらない（42/46 と 8/8）。検索は約 0.1 秒 → 0.9 秒 | プロファイルの `min_rerank` で選べるようにし、既定は使わない |
+| 日本語専用の小さな reranker（japanese-xsmall） | 同じ 78 問で、空になるのが 13/40 → 36/40、答えを見つけるのは 26/38 のまま（`-2.0`、確認用の半分では 6/20 → 18/20 と 12/19 → 13/19）。採点は bge の約 0.75 秒に対して約 0.06 秒、CPU 時間は約 1/12。上位 24 件の並べ替えも足すと、根拠に答えの入る数が 29/38 → 35/38、見つけるのが 31/38、空になるのが 33/40 で、検索は約 0.7 秒。もっと小さい tiny は、答えを見つける数が 23/38 に減る | プロファイルの `reranker`・`rerank_order` と CLI の `--reranker-model` で選べるようにし、既定は使わない |
+| reranker を迷う時だけ呼ぶ | 類似度 0.45〜0.65 の時だけ bge で採点しても、呼ぶ回数は 78 → 66 回にしか減らない（資料と同じ話題の質問で） | 入れない |
 | 埋め込みの読む量 | 128 トークンでは長いチャンクの後半を読んでいなかった | 1024 トークン |
 | 埋め込みモデル・LLM | 候補は当たりが同じか 1〜2 問の差で、遅い | BGE-M3 Q4_K_M と Qwen2.5-3B のまま |
 | 日本語の埋め込みモデル（ruri-v3 70m・130m・310m） | 資料の検索は良くならず、「答えなし」の判定は悪い（確認用 39 問で 24 → 19〜21）。Web の関係の判定は良く（雑談 40 で空になるのが 16 → 29〜31）、短い発言の分類は同じくらい。130m は短い文が約 2.5 倍速く、メモリは約半分。類似度の尺度が違い、しきい値は測り直しが要る（[design/embedding_models.md](design/embedding_models.md)） | 既定は BGE-M3 のまま。一覧の `tokenizer`・`document_prefix` で選べるようにした |
 | CLI の指示 | 短い指示にしても正解は増えず、引用 ID がなくなる | 変えない |
+| CLI の根拠を短くする（上位3件から 700 字、引用 ID だけでパスと位置は書かない） | 62 問で、1問の時間は約 21 → 11 秒と半分になり、パスの書き写しもなくなる。根拠に答えの入る数は同じ（38/46）なのに、正解は 28/46 → 25/46、答えのない問いを断るのは 15/16 → 13/16 に減った（減った問いと増えた問いの差は小さく、ぶれとも言い切れない） | 変えない |
 | 根拠の選び方 | 12 通りの案を測り、既定の 700 字では今の方法で上限 | 変えない |
 | 箇所の見出し | 複数の節にまたがる箇所では、先頭の見出しは半分以上が違う節だった（2つの資料で30/69）。質問と一番重なる節を選ぶと 69/69 | 質問と重なる節の見出しを返す |
 | Web の結果の関係の有無（Wikipedia、80の発言） | 題名と冒頭で測ると、0.55 で答えの数（22/40）を減らさずに、雑談など調べるべきでない発言の 31/40 で空になる（測らない時は 1/40） | 要求の `min_dense` で使えるようにし、既定では測らない |
@@ -526,7 +535,7 @@ uv run python scripts/bench_search_profile.py --embedding-model ruri-v3-130m --c
 - **複数の検索を順位で混ぜる**: 固定比率（例: `0.7 × dense + 0.3 × sparse`）は尺度の違うスコアを足すので壊れやすい。BM25・Dense・構造リンクを RRF で統合し、エラーコードやファイル名・関数名の完全一致も拾う。
 - **差分索引**: ファイルの実体を複製せず、パス・位置・抽出した文字・ベクトル・ハッシュだけを持つ。内容のハッシュと埋め込みモデルの同一性で再利用し、モデルや索引の版が変われば作り直す。
 - **小規模では NumPy の全件計算**: 近似最近傍探索のサービスを足さずに済む。大規模になったら FAISS/HNSW などを足せる形にしている。
-- **reranker は任意**: 品質が上がる場合でも CPU 時間と約 571 MB のメモリを使うため、評価で効果を確かめてから有効にする。
+- **reranker は任意**: 品質が上がる場合でも CPU 時間とメモリ（bge は約 840 MB、japanese-xsmall は約 164 MB）を使うため、評価で効果を確かめてから有効にする。
 - **Web は検索語だけを送るコネクタ**: 最新情報を取りに行く道具として扱い、ローカルの内容を含む検索語を外へ送らない。
 - **測ってから最適化する**: 検索の評価（Recall@k など）と回答の評価、速度とメモリを分けて測る。検索器・reranker・量子化・スレッド・モデルを一度に複数変えない。
 
@@ -542,14 +551,14 @@ uv run python scripts/bench_search_profile.py --embedding-model ruri-v3-130m --c
 - Dense 検索は全件計算なので、小〜中規模の索引向け。
 - 引用した文が主張を支えているかは自動では証明できない（人の確認が要る）。
 - 検索サーバーの「資料に答えなし」の判定は類似度のしきい値だけで決めるので（既定の時）、資料と同じ話題で資料に書かれていない質問（例: 「Docker で動かす手順」）には根拠を返してしまう（[7.2](#72-計測結果の要約)）。プロファイルの `min_rerank` で大きく減らせるが、なくならない。使う側は根拠に答えがあるかを自分でも確かめる。
-- [7.2](#72-計測結果の要約) の結果では、CLI の既定（Prompt Lookup 有効、`--threads` は最大 4）は最速ではない。既定は変えていないので、速さが必要なら `--no-speculative --threads 8` などを試し、`scripts/benchmark_models.py` で確かめる。
+- [7.2](#72-計測結果の要約) の結果では、CLI の既定（`--threads` は最大 4）は最速とは限らない。速さが必要なら `--threads 8` などを試し、`scripts/benchmark_models.py` で確かめる。
 - CLI の指示は 3B のモデルには長く、指示の一文を中身なしで復唱する失敗がある（資料にない問いの16問中3問）。短い指示に替えても正解は増えず、引用IDがなくなるので替えていない（[7.2](#72-計測結果の要約)）。
 - 小さなモデルは、根拠の中の別の数（別の設定のポート番号など）を答えることがある。63問で2問と少なく、直す処理は入れていない。使う側は、数を答える質問では根拠と照らして確かめる。
 - `max_chars` が 250 字ほどと少ない時、質問と答えの文に同じ語がないと、正しい箇所が見つかっても答えの文が根拠から外れることがある（[7.2](#72-計測結果の要約)）。既定の 700 字では、測った3つの資料で外れなかった。
 - 3〜4B のモデルは、資料の言葉を使っていても逆の意味に読み違えることがある。
 - BitNet.cpp は別にビルドが必要で、論文の速度の倍率がこの種の PC や日本語の品質で出る保証はない。
 - 既定の LLM（Qwen2.5-3B-Instruct）は Qwen Research License で、研究・評価の目的に限られる。商用で使う時はモデルを替える（[4.5](#45-モデル)）。
-- CLI の `--reranker`（上位 24 件の並べ替え）と Qwen3-4B は、回答の正確さを既定の構成と比べていない。検索だけなら、並べ替えで答えを見つける数は増えるが（根拠に答えが入るのが 29/38 → 35/38）、1回の検索に約 6 秒かかる。
+- CLI の `--reranker`（上位 24 件の並べ替え）と Qwen3-4B は、回答の正確さを既定の構成と比べていない。検索だけなら、並べ替えで答えを見つける数は増えるが（根拠に答えが入るのが 29/38 → 35/38）、bge では1回の検索に約 6 秒かかる。`japanese-xsmall` なら約 0.7 秒で同じ数になる（検索サーバーの切り方で測った。CLI の 700 字の切り方では測っていない）。
 
 ## 10. 参考資料
 

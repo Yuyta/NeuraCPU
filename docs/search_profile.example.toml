@@ -19,3 +19,10 @@ table_cells = false
 # the three thresholds above. Needs `uv sync --extra rerank` (about 571 MB download on first
 # use, about 840 MB of RAM and 0.8 s per search). Off unless a value is set.
 # min_rerank = -3.0
+
+# Optional, together with min_rerank: a small Japanese-only reranker (about 44 MB download,
+# about 164 MB of RAM, 0.06 s per search). Scores use another scale, so set min_rerank for it.
+# reranker = "japanese-xsmall"
+# min_rerank = -2.0
+# Also reorder the top 24 candidates before choosing the results (about 0.5 s more per search).
+# rerank_order = true

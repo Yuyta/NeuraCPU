@@ -45,7 +45,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
 from neuracpu.passages import select_evidence
-from neuracpu.search_profile import DEFAULT_SEARCH_PROFILE, SearchProfile
+from neuracpu.search_profile import DEFAULT_RERANKER, DEFAULT_SEARCH_PROFILE, RERANKER_KEYS, SearchProfile
 
 # 質問を書いた時の NeuraCPU の文書の版。質問を書き直した時だけ変える
 CORPUS_REV = "f47e3db"
@@ -142,7 +142,7 @@ GRID = {
 }
 
 
-RERANK_GRID = frange(-6.0, 2.0, 1.0)
+RERANK_GRID = frange(-6.0, 2.0, 0.5)
 
 
 def load_gold(path: Path) -> list[dict]:
@@ -253,16 +253,20 @@ def materialize_corpus(rev: str, out_dir: Path) -> list[Path]:
     return [target / name for name in names]
 
 
-def measure(service, gold: Sequence[dict], max_chars: int, top_k: int) -> list[dict]:
+def measure(service, gold: Sequence[dict], max_chars: int, top_k: int, rerank_order: bool = False) -> list[dict]:
     """Service.search_local と同じ検索と根拠の選び方で、しきい値の判定の前の値を記録する"""
     rows = []
     for item in gold:
         query = item["query"]
         started = time.perf_counter()
-        results = service.rag.search(query, top_k=top_k, candidate_k=40)
-        picked = select_evidence(service.tokens, query, [r["text"] for r in results], max_chars)
         reranker = getattr(service, "reranker", None)
-        scores = reranker.score(query, [r["text"] for r in results]) if reranker and results else []
+        order = {"reranker": reranker} if rerank_order else {}
+        results = service.rag.search(query, top_k=top_k, candidate_k=40, **order)
+        picked = select_evidence(service.tokens, query, [r["text"] for r in results], max_chars)
+        if results and all("rerank_score" in r for r in results):
+            scores = [r["rerank_score"] for r in results]
+        else:
+            scores = reranker.score(query, [r["text"] for r in results]) if reranker and results else []
         ms = (time.perf_counter() - started) * 1000
         evidence = "\n".join(text for _, text in picked)
         top = results[0] if results else {}
@@ -320,7 +324,10 @@ def main(argv=None):
     parser.add_argument("--embedding-model", default="bge-m3",
                         help=f"埋め込みモデルのキー（一覧のキーか {', '.join(CANDIDATE_EMBEDDINGS)}）")
     parser.add_argument("--reranker", action="store_true",
-                        help="min_rerank の比較（uv sync --extra rerank が必要。初回に約 571 MB を取得）")
+                        help="min_rerank の比較（uv sync --extra rerank が必要。初回にモデルを取得）")
+    parser.add_argument("--reranker-model", default=DEFAULT_RERANKER, choices=RERANKER_KEYS)
+    parser.add_argument("--rerank-order", action="store_true",
+                        help="--reranker の時、上位 24 件も並べ替える（プロファイルの rerank_order）")
     parser.add_argument("--work-dir", default=str(ROOT / "data" / "bench"))
     parser.add_argument("--output", default=None, help="既定は <work-dir>/search_profile.json")
     args = parser.parse_args(argv)
@@ -364,10 +371,10 @@ def main(argv=None):
         service = Service(sources, cache, args.threads, profile, embedding_model_key=args.embedding_model)
         if args.reranker:
             # 索引は min_rerank に関係しないので、プロファイルの ID を変えずに reranker だけを足す
-            service.reranker = service._load_reranker(args.threads)
+            service.reranker = service._load_reranker(args.threads, args.reranker_model)
             if service.reranker is None:
                 parser.error("reranker を読み込めません")
-        rows = measure(service, gold, args.max_chars, args.top_k)
+        rows = measure(service, gold, args.max_chars, args.top_k, args.reranker and args.rerank_order)
         entry = {
             "chunk_chars": chars,
             "chunk_overlap": overlap,

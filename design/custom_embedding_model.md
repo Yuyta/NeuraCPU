@@ -43,7 +43,7 @@ python -m neuracpu serve ... --embed-model router=C:/path/to/folder [--embed-mod
 - 名前は英数字と `-`・`_` だけ。何度も書ける。ファイルの場所は HTTP からは決められない（起動する人だけが決める）
 - 読み込みは起動の時（準備完了の前）。初めての要求で待たせないため。読めなかった時は、そのモデルだけを `/health` に出さず、検索は続ける
 
-### 3.3 API（API 1.3 の案）
+### 3.3 API（API 1.5 の案）
 
 `POST /embed` に任意の `model` を足す。書かなければ今と同じ（検索のモデル）。
 
@@ -59,7 +59,7 @@ python -m neuracpu serve ... --embed-model router=C:/path/to/folder [--embed-mod
 `GET /health` には、名前のある機能と、使えるモデルの一覧を足す。
 
 ```json
-{"api": "1.3", "features": [..., "embed", "embed_models"],
+{"api": "1.5", "features": [..., "embed", "embed_models"],
  "embedding_id": "<検索のモデル>",
  "embed_models": {"router": {"embedding_id": "router-3f2a9c0d1e2b", "dimensions": 512}}}
 ```
@@ -73,7 +73,7 @@ python -m neuracpu serve ... --embed-model router=C:/path/to/folder [--embed-mod
 | `neuracpu/onnx_embedder.py`（新規） | ONNX と tokenizer.json を読み、mean pooling と正規化をする。`cpu_reranker.py` と同じ読み込み方（スレッド数、`CPUExecutionProvider` だけ） |
 | `neuracpu/search_server.py` | `--embed-model` の解析、`Service.embed(texts, model=None)`、`health_payload` の `embed_models`。追加のモデルにも `FairLock` を使い、検索と同時に CPU を取り合わないようにする |
 | `tests/test_search_server.py` | `model` なしで今と同じ答え、知らない名前で 400、`/health` の形、`embedding_id` がファイルの場所を含まない、読めないモデルで検索が続く |
-| `SPEC.md` 3.6・4.3 | API 1.3 の説明 |
+| `SPEC.md` 3.6・4.3 | API 1.5 の説明 |
 
 ## 4. 重さ
 

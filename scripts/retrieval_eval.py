@@ -13,6 +13,7 @@ from typing import Any, Dict, Iterable
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from neuracpu.rag_engine import LocalRAGEngine  # noqa: E402
+from neuracpu.search_profile import DEFAULT_RERANKER, RERANKER_KEYS  # noqa: E402
 
 
 def _relevance(item: Dict[str, Any], result: Dict[str, Any]) -> bool:
@@ -77,7 +78,7 @@ def main():
     parser.add_argument("--k", type=int, default=5)
     parser.add_argument("--no-dense", action="store_true")
     parser.add_argument("--reranker", action="store_true")
-    parser.add_argument("--reranker-model", default="BAAI/bge-reranker-v2-m3-int8")
+    parser.add_argument("--reranker-model", default=DEFAULT_RERANKER, choices=RERANKER_KEYS)
     parser.add_argument("--dense-threshold", type=float, default=0.27)
     parser.add_argument("--cache", default=".neuracpu_eval_cache.npz")
     args = parser.parse_args()

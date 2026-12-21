@@ -28,12 +28,13 @@ class SessionSettings:
     model: str
     threads: int
     context: int
-    speculative: bool = True
+    speculative: bool = False
     backend: Optional[str] = None  # None ならモデル一覧の backend（無ければ llama.cpp）
     backend_options: Dict[str, Any] = field(default_factory=dict)
     rag_enabled: bool = True
     extra_sources: List[str] = field(default_factory=list)
     web_enabled: bool = False
+    batch_threads: Optional[int] = None  # 入力を読む時のスレッド数。None ならバックエンドの既定
     deep_model: Optional[str] = None  # 長考（/deep）の時だけ使うモデル。None なら model と同じ
 
 
@@ -42,7 +43,7 @@ def load_model(settings: SessionSettings, model: Optional[str] = None) -> ChatMo
     backend = resolve_backend(key, settings.backend if model is None else None)
     config = BackendConfig(model=key, threads=settings.threads, context=settings.context,
                            speculative=settings.speculative, spec=get_model_spec(key),
-                           options=settings.backend_options)
+                           options=settings.backend_options, batch_threads=settings.batch_threads)
     return load_chat_model(backend, config)
 
 
