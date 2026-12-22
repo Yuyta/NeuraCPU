@@ -49,7 +49,6 @@ def evaluate(engine: LocalRAGEngine, records: Iterable[Dict[str, Any]], k: int =
                                str(result.get(key, "")).replace("\\", "/").casefold()
                                for result, hit in zip(results, relevant) if hit
                                for key in ("source", "path", "locator"))}
-        hits = sum(relevant)
         recall = min(1.0, len(matched_gold) / len(gold))
         rr = 1.0 / (relevant.index(True) + 1) if True in relevant else 0.0
         dcg = sum((1.0 / math.log2(rank + 2)) for rank, hit in enumerate(relevant) if hit)

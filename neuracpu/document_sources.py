@@ -17,7 +17,7 @@ SUPPORTED_EXTENSIONS = {
     ".txt", ".md", ".rst", ".log", ".json", ".jsonl", ".yaml", ".yml",
     ".toml", ".ini", ".cfg", ".xml", ".html", ".htm", ".csv", ".tsv",
     ".pdf", ".docx", ".xlsx", ".xlsm", ".pptx", ".py", ".pyi", ".js",
-    ".mjs", ".cjs", ".ts", ".tsx", ".jsx", ".vue", ".svelte", ".html",
+    ".mjs", ".cjs", ".ts", ".tsx", ".jsx", ".vue", ".svelte",
     ".css", ".scss", ".less", ".rs", ".go", ".c", ".h", ".cpp", ".hpp",
     ".java", ".kt", ".swift", ".cs", ".php", ".rb", ".sql", ".sh", ".ps1",
     ".bat", ".dockerfile", ".makefile", ".gradle", ".proto", ".graphql",

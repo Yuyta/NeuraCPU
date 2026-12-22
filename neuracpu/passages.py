@@ -1,6 +1,6 @@
 """見つかった本文から、質問に合う要点だけを字数の中で抜き出す。
 
-検索サーバー（search_server.py）が、手元の資料と Web の本文の両方に使う。
+検索サーバー（search_server.py）が手元の資料と Web の本文に、CLI が短い根拠（evidence.py）に使う。
 """
 
 from __future__ import annotations

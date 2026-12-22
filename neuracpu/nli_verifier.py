@@ -4,7 +4,7 @@
 onnxruntime と tokenizers が要る（`uv sync --extra rerank`）。
 
 得意なのは、根拠に書いていない付け足しと、関係のない文を見つけること。数の取り違えと、主語や役割の
-入れ替えはよく見逃す（design/verify_api.md の 5.1）。数は使う側が事実と照らす。
+入れ替えはよく見逃す（SPEC.md「7.2」）。数は使う側が事実と照らす。
 """
 from __future__ import annotations
 

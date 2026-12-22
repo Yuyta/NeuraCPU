@@ -107,7 +107,7 @@ def test_uncited_answers_show_everything_that_was_read():
     assert evidence.cited("[local:1]", places) == {"local:1": "a"}
 
 
-def test_a_broken_reranker_is_dropped_once(monkeypatch):
+def test_a_broken_reranker_is_dropped_once():
     session, lines = make(Rag(), reranker=False)
     session.settings.reranker = "unknown-model"
     gather(session, "窓口は何階ですか？")
