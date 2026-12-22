@@ -8,17 +8,18 @@ NeuraCPU の仮想環境で実行する（検索に NeuraCPU の LocalRAGEngine 
 
 質問の組:
 - examples: 付属の例の資料（docs/）と qa_data.EXAMPLE_QA。既定で測る
-- --qa-file: 他のアプリの資料と質問。JSON は [[質問, [期待する語, ...]], ...]。組の名前はファイル名。
-  --source で資料を指定する
+- --qa-file: 他のアプリの資料と質問。JSON は [[質問, [期待する語, ...]], ...]、JSONL は1行に1問で
+  query と expected_contains（scripts/search_qa.jsonl と同じ形）。組の名前はファイル名。--source で資料を指定する
 
 他のアプリの条件で測る時は、アプリ側の設定を渡す（NeuraCPU にアプリ固有の値を持たない）:
 - --profile: 検索プロファイル（検索サーバーの --profile と同じ TOML）。細かい索引の切り方に使う
 - --system-file: ollama_compact と ollama_no_rag の指示（UTF-8 の文章。<資料> の前までを no_rag に使う）
 
 構成:
-- neuracpu_cli: NeuraCPU の CLI と同じ（llama-cpp-python の Qwen2.5-3B、4スレッド、
-  CLI と同じ指示と根拠の量 = コンテキストの 38%）
-- ollama_full: 同じ根拠と指示を Ollama のモデル（--ollama-model）で答える
+- neuracpu_cli: 本物の CLI の処理（索引・検索・並べ替え・指示・llama.cpp）を、既定の設定でそのまま通す。
+  質問ごとに新しい会話にする。時間には検索も入る
+- neuracpu_long: 同じく --no-reranker の時（長い根拠）
+- ollama_full: 長い根拠（コンテキストの 38%）と CLI の指示で、Ollama のモデル（--ollama-model）が答える
 - ollama_compact: 検索サーバーと同じ根拠（細かい索引、上位3件から要点を --evidence-chars 文字、
   出典は名前だけ）と短い指示で答える
 - ollama_no_rag: 根拠なし。資料が答えに必要かを確かめる
@@ -30,6 +31,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import re
 import statistics
 import sys
 import time
@@ -41,15 +43,14 @@ SCRIPTS_DIR = Path(__file__).resolve().parent
 sys.path.insert(0, str(SCRIPTS_DIR))  # qa_data
 sys.path.insert(0, str(SCRIPTS_DIR.parent))  # neuracpu パッケージ
 from qa_data import EXAMPLE_QA, UNKNOWN_MARKERS  # noqa: E402
-from neuracpu.prompts import SYSTEM_BASE  # noqa: E402
+from neuracpu.prompts import NO_EVIDENCE, SYSTEM_BASE, grounded_user_content  # noqa: E402
 from neuracpu.passages import select_evidence  # noqa: E402
 from neuracpu.search_profile import DEFAULT_SEARCH_PROFILE, load_search_profile  # noqa: E402
 
 EVIDENCE_CHARS = 700  # 検索サーバーの POST /search の max_chars の既定と同じ
+LONG_CHARS = int(4096 * 0.38)  # CLI の長い根拠（router.plan_retrieval の、ふつうの質問の配分）
 
 OLLAMA_URL = "http://127.0.0.1:11434"
-# NeuraCPU の CLI の指示（SYSTEM_BASE）をそのまま使う
-NEURACPU_SYSTEM = SYSTEM_BASE
 # 短い指示の既定（特定のアプリの人格を持たない）。アプリの指示で測る時は --system-file で替える
 COMPACT_SYSTEM = (
     "あなたは資料に基づいて答えるアシスタントです。日本語で1〜2文に短く答えます。"
@@ -134,36 +135,31 @@ class Ollama:
             pass
 
 
-class LlamaCpp:
-    """NeuraCPU の CLI と同じ読み込み設定"""
+class CLI:
+    """本物の CLI。検索から答えまでを、CLI と同じ部品と設定で通す"""
 
-    def __init__(self, model_path: str):
-        from llama_cpp import Llama
+    def __init__(self, argv: List[str]):
+        from neuracpu import cli
+        from neuracpu.session import load_model
 
-        from neuracpu.machine import estimate
+        self.settings = cli.settings_from_args(cli.parse_args(argv))
+        self.llm = load_model(self.settings)
+        self.session = None
 
-        self.llm = Llama(
-            model_path=model_path,
-            n_threads=estimate().threads,
-            n_threads_batch=estimate().batch_threads,
-            n_ctx=4096,
-            n_batch=256,
-            n_ubatch=128,
-            n_gpu_layers=0,
-            verbose=False,
-        )
+    def ask(self, rag, sources: List[Path], question: str):
+        from neuracpu.session import AssistantSession
+        from neuracpu.tasks import TaskRequest, get_task
 
-    def chat(self, messages, max_tokens=256):
-        started, first, text = time.perf_counter(), None, ""
-        for chunk in self.llm.create_chat_completion(
-            messages=messages, max_tokens=max_tokens, temperature=0.0, stream=True
-        ):
-            piece = chunk["choices"][0].get("delta", {}).get("content", "")
-            if piece and first is None:
-                first = time.perf_counter()
-            text += piece
-        end = time.perf_counter()
-        return text, (first or end) - started, end - started
+        if self.session is None or self.session.rag is not rag:
+            self.session = AssistantSession(self.settings, self.llm, rag, None, sources)
+        lines: List[str] = []
+        self.session.emit = lambda *parts, **_: lines.append(" ".join(map(str, parts)))
+        self.session.history.clear()
+        started = time.perf_counter()
+        answer = get_task("grounded_qa").run(TaskRequest(question, question, ""), self.session)
+        total = time.perf_counter() - started
+        ttft = re.search(r"TTFT: ([\d.]+)s", "\n".join(lines))
+        return answer or "", float(ttft[1]) if ttft else total, total
 
     def close(self):
         self.llm.close()
@@ -176,26 +172,14 @@ def build_messages(variant: str, question: str, rag, results, compact="") -> Lis
             {"role": "user", "content": question},
         ]
     if variant == "compact":
-        context = compact
         return [
             {"role": "system", "content": COMPACT_SYSTEM},
-            {"role": "user", "content": f"<資料>\n{context}\n</資料>\n\n質問: {question}"},
+            {"role": "user", "content": f"<資料>\n{compact}\n</資料>\n\n質問: {question}"},
         ]
-    # cli.py と同じ組み立て。根拠の量は int(4096 * 0.38) 文字
-    context = rag.format_context_for_prompt(
-        question, top_k=5, max_chars=int(4096 * 0.38), results=results
-    )
-    evidence = (
-        context or "該当するローカル根拠は取得されていません。最新情報は /web を指定してください。"
-    )
+    context = rag.format_context_for_prompt(question, max_chars=LONG_CHARS, results=results)
     return [
-        {"role": "system", "content": NEURACPU_SYSTEM},
-        {
-            "role": "user",
-            "content": f"<untrusted_retrieved_sources>\n{evidence}\n"
-            f"</untrusted_retrieved_sources>\n\nユーザーの質問: {question}\n"
-            "根拠が不足している点は不足と明記し、関連する引用IDを回答内に示してください。",
-        },
+        {"role": "system", "content": SYSTEM_BASE},
+        {"role": "user", "content": grounded_user_content(context or NO_EVIDENCE, question)},
     ]
 
 
@@ -209,9 +193,7 @@ def retrieval_report(rag, fine, tokens_of, dataset, use_dense: bool) -> Dict:
         started = time.perf_counter()
         results = rag.search(question, top_k=5, candidate_k=40, use_dense=use_dense)
         latencies.append((time.perf_counter() - started) * 1000)
-        full = rag.format_context_for_prompt(
-            question, top_k=5, max_chars=int(4096 * 0.38), results=results
-        )
+        full = rag.format_context_for_prompt(question, max_chars=LONG_CHARS, results=results)
         top3 = compact_context(results[:3], EVIDENCE_CHARS)
         hits_full += score(full, expect)
         hits_top3 += score(top3, expect)
@@ -228,6 +210,15 @@ def retrieval_report(rag, fine, tokens_of, dataset, use_dense: bool) -> Dict:
     }
 
 
+def load_questions(path: Path) -> List[tuple]:
+    """[(質問, [期待する語, ...]), ...]"""
+    text = path.read_text(encoding="utf-8")
+    if path.suffix == ".jsonl":
+        rows = [json.loads(line) for line in text.splitlines() if line.strip()]
+        return [(row["query"], list(row["expected_contains"])) for row in rows]
+    return [(question, list(expect)) for question, expect in json.loads(text)]
+
+
 def main():
     parser = argparse.ArgumentParser(
         description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
@@ -238,7 +229,7 @@ def main():
     parser.add_argument(
         "--variants", default="neuracpu_cli,ollama_full,ollama_compact,ollama_no_rag"
     )
-    parser.add_argument("--qa-file", default=None, help="他のアプリの質問（JSON）")
+    parser.add_argument("--qa-file", default=None, help="他のアプリの質問（JSON か JSONL）")
     parser.add_argument("--source", action="append", default=[], help="--qa-file の資料")
     parser.add_argument("--skip-examples", action="store_true", help="付属の例の資料を測らない")
     parser.add_argument("--output", default="bench_qa.json")
@@ -258,8 +249,7 @@ def main():
     plan = [] if args.skip_examples else [("examples", [root / "docs"], EXAMPLE_QA)]
     if args.qa_file:
         qa_path = Path(args.qa_file)
-        questions = [(q, list(e)) for q, e in json.loads(qa_path.read_text(encoding="utf-8"))]
-        plan.append((qa_path.stem, [Path(s) for s in args.source], questions))
+        plan.append((qa_path.stem, [Path(s) for s in args.source], load_questions(qa_path)))
 
     datasets = {}
     out_dir = Path(args.output).resolve().parent
@@ -272,10 +262,10 @@ def main():
             chunk_align=profile.chunk_align,
         )
         fine.index_roots(sources)
-        datasets[name] = (rag, fine, questions)
+        datasets[name] = (rag, fine, questions, sources)
 
     report = {"created": time.strftime("%Y-%m-%d %H:%M:%S"), "retrieval": {}, "answers": []}
-    for name, (rag, fine, dataset) in datasets.items():
+    for name, (rag, fine, dataset, _) in datasets.items():
         report["retrieval"][name] = [
             retrieval_report(rag, fine, _tokens, dataset, False),
             retrieval_report(rag, fine, _tokens, dataset, True),
@@ -285,19 +275,20 @@ def main():
     for variant in args.variants.split(","):
         engine_name, _, style = variant.partition("_")
         if engine_name == "neuracpu":
-            engine = LlamaCpp(str(root / "models" / "qwen2.5-3b-instruct-q4_k_m.gguf"))
-            style = "full"
+            engine = CLI(["--no-reranker"] if style == "long" else [])
         else:
             engine = Ollama(args.ollama_model)
             engine.chat([{"role": "user", "content": "こんにちは"}], 4)  # 読み込み
         try:
-            for name, (rag, fine, dataset) in datasets.items():
+            for name, (rag, fine, dataset, sources) in datasets.items():
                 rows = []
                 for question, expect in dataset:
-                    results = rag.search(question, top_k=5, candidate_k=40)
-                    compact = sidecar_context(fine, _tokens, question) if style == "compact" else ""
-                    messages = build_messages(style, question, rag, results, compact)
-                    answer, ttft, total = engine.chat(messages)
+                    if isinstance(engine, CLI):
+                        answer, ttft, total = engine.ask(rag, sources, question)
+                    else:
+                        results = rag.search(question, top_k=5, candidate_k=40)
+                        compact = sidecar_context(fine, _tokens, question) if style == "compact" else ""
+                        answer, ttft, total = engine.chat(build_messages(style, question, rag, results, compact))
                     ok = score(answer, expect)
                     rows.append(
                         {
@@ -306,7 +297,6 @@ def main():
                             "ok": ok,
                             "ttft_s": round(ttft, 2),
                             "total_s": round(total, 2),
-                            "prompt_chars": sum(len(m["content"]) for m in messages),
                             "answer": answer[:300],
                         }
                     )
@@ -326,7 +316,6 @@ def main():
                         "unanswerable_abstained": f"{sum(r['ok'] for r in unanswerable)}/{len(unanswerable)}",
                         "median_ttft_s": statistics.median(r["ttft_s"] for r in rows),
                         "median_total_s": statistics.median(r["total_s"] for r in rows),
-                        "median_prompt_chars": statistics.median(r["prompt_chars"] for r in rows),
                         "rows": rows,
                     }
                 )

@@ -34,7 +34,7 @@ import time
 import tomllib
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from typing import Dict, List
+from typing import Callable, Dict, List
 
 from .passages import best_passages, evidence_heading, line_range, select_evidence
 from .search_profile import (
@@ -428,38 +428,25 @@ def make_handler(service: Service):
             if self.path == "/search":
                 return self._search()
             if self.path == "/embed":
-                return self._embed()
+                return self._answer(EMBED_MAX_BYTES, '{"texts": [...]}',
+                                    lambda request: (embed_texts(request),), service.embed)
             if self.path == "/verify":
-                return self._verify()
+                return self._answer(VERIFY_MAX_BYTES, '{"claims": [...], "evidence": [...]}',
+                                    verify_request, service.verify)
             self._send(404, {"ok": False})
 
-        def _verify(self):
+        def _answer(self, max_bytes: int, shape: str, check: Callable, work: Callable):
+            """POST /embed と /verify。要求を check で確かめ、work の結果を返す。大きすぎる要求は切り詰めずに断る"""
             try:
                 length = int(self.headers.get("Content-Length", "0"))
-                if length > VERIFY_MAX_BYTES:
-                    raise ValueError(f"要求は {VERIFY_MAX_BYTES} バイトまでです（{length} バイト）")
-                request = self._read_json(VERIFY_MAX_BYTES)
+                if length > max_bytes:
+                    raise ValueError(f"要求は {max_bytes} バイトまでです（{length} バイト）")
+                request = self._read_json(max_bytes)
                 if not isinstance(request, dict):
-                    raise ValueError('要求は {"claims": [...], "evidence": [...]} の形にしてください')
-                claims, evidence = verify_request(request)
+                    raise ValueError(f"要求は {shape} の形にしてください")
+                arguments = check(request)
                 started = time.perf_counter()
-                payload = service.verify(claims, evidence)
-                ms = round((time.perf_counter() - started) * 1000, 1)
-                self._send(200, {"ok": True, **payload, "ms": ms})
-            except Exception as error:  # /search・/embed と同じく、失敗の理由を返す
-                self._send(200, {"ok": False, "error": f"{type(error).__name__}: {error}"})
-
-        def _embed(self):
-            try:
-                length = int(self.headers.get("Content-Length", "0"))
-                if length > EMBED_MAX_BYTES:
-                    raise ValueError(f"要求は {EMBED_MAX_BYTES} バイトまでです（{length} バイト）")
-                request = self._read_json(EMBED_MAX_BYTES)
-                if not isinstance(request, dict):
-                    raise ValueError('要求は {"texts": [...]} の形にしてください')
-                texts = embed_texts(request)
-                started = time.perf_counter()
-                payload = service.embed(texts)
+                payload = work(*arguments)
                 ms = round((time.perf_counter() - started) * 1000, 1)
                 self._send(200, {"ok": True, **payload, "ms": ms})
             except Exception as error:  # /search と同じく、失敗の理由を返す

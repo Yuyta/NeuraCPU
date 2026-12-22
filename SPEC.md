@@ -2,7 +2,7 @@
 
 NeuraCPU は、**GPU を使わず CPU だけで動くローカル AI アシスタント**です。llama.cpp（llama-cpp-python）で小型の量子化モデルを動かし、手元の資料・コードの検索（ハイブリッド検索）と、任意の Web 検索で集めた根拠を引用付きで答えます。検索だけを他のアプリへ HTTP で提供するサーバーも持ちます。
 
-この文書は、以前の `README` の詳細・`EVALUATION.md`（評価の記録）・`docs/cpu_quality_research_2026-11.md`（高性能化の調査と提案）を1つにまとめた仕様書です。使い始めの手順は [README.md](README.md) を参照してください。
+使い始めの手順は [README.md](README.md) を参照してください。
 
 ## 目次
 
@@ -66,19 +66,17 @@ NeuraCPU/
 │   └── tasks/                タスク（登録簿）
 ├── scripts/                評価・ベンチマーク・モデル取得・図の生成
 │   ├── retrieval_eval.py     検索だけの評価（Recall@k / MRR / nDCG）
-│   ├── rag_eval.py           回答と引用の評価
 │   ├── benchmark_models.py   モデル × スレッド数の速度・メモリ比較
 │   ├── bench_speed.py        生成速度を Ollama と比較
-│   ├── bench_qa.py           検索付き回答の正確さを比較（qa_data.py の質問を使う）
+│   ├── bench_qa.py           回答の正確さと時間（本物の CLI と Ollama。qa_data.py の質問を使う）
 │   ├── qa_data.py
 │   ├── bench_search_profile.py  検索の設定と埋め込みモデルの比較（search_qa.jsonl の質問を使う）
 │   ├── search_qa.jsonl
 │   ├── bench_synthesis.py    いくつもの資料を合わせる質問での、答え方の比較（synthesis_qa.jsonl の質問を使う）
 │   ├── synthesis_qa.jsonl
-│   ├── bench_answer_styles.py   答え方（指示と根拠）と LLM の比較
 │   ├── download_models.py    モデルを先に取得
 │   └── make_diagrams.py
-├── design/                 設計案と比較の記録（埋め込みモデルの比較、/embed の追加モデル、/verify）
+├── design/                 まだ実装していない設計案（/embed の追加モデル）
 ├── docs/                   組み込みの検索対象（例の資料）と評価用 JSONL
 ├── tests/                  pytest
 ├── models/                 GGUF などのモデル（中身は Git 管理外）
@@ -154,7 +152,7 @@ NeuraCPU/
   - `weather` と `exchange` は、自分への質問なら、その答えだけを返す。天気や為替の質問に、記事は答えにならないため。
   - 相手に負担をかけないため、間隔（はてなは `robots.txt` の指定の 5 秒、Wikipedia と Frankfurter は 1 秒、気象庁は 0.2 秒）・キャッシュ（Wikipedia 以外は 10〜30 分、気象庁の地域の表は 7 日）・止められた時の 120 秒の休みを、検索先ごとに持つ。
 - **埋め込み**: `POST /embed` は、検索用に読み込んだモデルで文の埋め込みを返す。検索と同じ鍵を1文ごとに取るので、まとめて頼まれている間も検索は1文の計算だけを待って進む。
-- **主張の確かめ**: `--verifier` で起動した時だけ、`POST /verify` が、主張ごとに根拠から言えるかの点数を返す（多言語の NLI モデル、[design/verify_api.md](design/verify_api.md)）。根拠に書いていない付け足しと関係のない文は見つけるが、数の取り違え・否定・主語や役割の入れ替えはよく見逃す。検索と同じ鍵を主張ごとに取る。
+- **主張の確かめ**: `--verifier` で起動した時だけ、`POST /verify` が、主張ごとに根拠から言えるかの点数を返す（多言語の NLI モデル。選んだ理由は [7.2](#72-計測結果の要約)）。根拠に書いていない付け足しと関係のない文は見つけるが、数の取り違え・否定・主語や役割の入れ替えはよく見逃す。検索と同じ鍵を主張ごとに取る。
 - 表のセルの区切りを残す読み取り（`NEURACPU_TABLE_CELLS=1`）は、根拠に答えを含む割合が下がった（24/26 → 23/26）ので既定では使わない。
 
 ### 3.7 プロジェクト解析とコード適用
@@ -346,7 +344,7 @@ uv run --project <NeuraCPU の場所> --no-sync python -X utf8 -m neuracpu ollam
   - 応答: `{"ok": true, "verifier_id": "mdeberta-nli-<12桁>", "results": [{"supported": 0.91, "contradicted": 0.03, "evidence_index": 1}, ...], "ms": 180.0}`。`results` は `claims` と同じ順
     - `supported`: 根拠の箇所のうち、主張を含意する確率が一番高いものの値。`evidence_index` はその根拠の番号（0 から）。`contradicted`: 矛盾の確率の一番高い値（別の根拠のこともある）
     - 長い根拠は、モデルの読む量（512 トークン）に収まるよう文の切れ目で分けて採点する
-  - しきい値は返さない。目安は、根拠にない付け足しを外すなら `supported` が `0.3` 未満（架空の 60 組で、正しい言い換えは全部残り、付け足しと関係のない文は全部外れた。数の違いは 3/10、否定は 2/10、役割の入れ替えは 8/10 が残った。[design/verify_api.md](design/verify_api.md) の 5.1）。数は使う側が事実と照らす
+  - しきい値は返さない。目安は、根拠にない付け足しを外すなら `supported` が `0.3` 未満（架空の 60 組で、正しい言い換えは全部残り、付け足しと関係のない文は全部外れた。数の違いは 3/10、否定は 2/10、役割の入れ替えは 8/10 が残った）。数は使う側が事実と照らす
   - `contradicted` は当てにしない（JNLI で矛盾を見つけたのは 12.5%）
   - 速さは主張1文・根拠2件で約 0.2 秒（2 スレッド）。主張の数と根拠の箇所の数に比例する
   - 失敗した時は `/search` と同じ形。`--verifier` なしで起動した時や読み込めなかった時も `ok: false`
@@ -486,11 +484,9 @@ class SummaryTask(Task):
 | スクリプト | 測るもの | 例 |
 |---|---|---|
 | `scripts/retrieval_eval.py` | 検索だけ（Recall@k・MRR・nDCG）。LLM は使わない | `uv run python scripts/retrieval_eval.py --source docs --gold docs/rag_eval.example.jsonl --k 5` |
-| `scripts/rag_eval.py` | 期待する語の一致、引用 ID の妥当性、正解資料の被覆、TTFT・tokens/s | `uv run python scripts/rag_eval.py --source docs --gold docs/rag_eval.example.jsonl --model qwen-3b` |
 | `scripts/benchmark_models.py` | モデル × スレッド数の読み込み時間・TTFT・tokens/s・RSS・CPU 使用率（`--bitnet-root` で BitNet も） | `uv run python scripts/benchmark_models.py --models qwen-3b,qwen3-4b --threads 1,2,4,6,8,12` |
 | `scripts/bench_speed.py` | 同じ質問での生成速度を llama-cpp-python と Ollama で比較（会話 Agent の指示は中立の文。アプリの指示で測る時は `--agent-system-file`） | `.\.venv\Scripts\python.exe scripts\bench_speed.py` |
-| `scripts/bench_qa.py` | 検索付き回答の正確さと待ち時間。他のアプリの資料は `--qa-file`（`[[質問, [期待する語, ...]], ...]` の JSON）と `--source`、設定は `--profile`・`--system-file` で渡す | `.\.venv\Scripts\python.exe scripts\bench_qa.py` |
-| `scripts/bench_answer_styles.py` | 答え方（指示と根拠の組み合わせ、`--styles`）と LLM（`--models`）ごとの正解の数・時間・答えの長さ。答えは Ollama で作って保存し、`--analyze-only` で数え直せる | `uv run python scripts/bench_answer_styles.py` |
+| `scripts/bench_qa.py` | 検索付き回答の正確さと待ち時間。`neuracpu_cli` は本物の CLI の処理をそのまま通し、`neuracpu_long` は並べ替えを使わない時、`ollama_*` は Ollama のモデルで根拠の渡し方を比べる（`--variants`）。他のアプリの資料は `--qa-file`（`[[質問, [期待する語, ...]], ...]` の JSON か、下の形の JSONL）と `--source`、設定は `--profile`・`--system-file` で渡す | `uv run python scripts/bench_qa.py --variants neuracpu_cli` |
 | `scripts/bench_synthesis.py` | いくつもの資料を合わせないと答えられない質問（作った話の 66 問。比べる・新旧・食い違い・たどる・計算など）での、今までの答え方と長考の正解の数と時間。`--method retrieval` は LLM を使わず、資料がそろうかだけを見る。本物の Web は使わない | `uv run python scripts/bench_synthesis.py --split blind --model <Ollama のモデル>` |
 | `scripts/bench_search_profile.py` | 検索サーバーの設定ごとの当たり（`/search` と同じ処理で、上位に正解の資料が入るか・根拠に答えが入るか・「答えなし」の判定）、検索時間、索引の MB。LLM は使わない。`--chunks 250:60:align` で文の頭から切る比較、`--embed-max-tokens` で埋め込みの読む量の比較。資料は決まった版の NeuraCPU 自身の文書、質問は `scripts/search_qa.jsonl`（78問、うち答えなし40問、調整用と確認用に半分ずつ）。`--reranker` で `min_rerank` の値の比較（`--reranker-model` でモデル、`--rerank-order` で並べ替え） | `uv run python scripts/bench_search_profile.py` |
 
@@ -519,7 +515,8 @@ class SummaryTask(Task):
 | reranker を迷う時だけ呼ぶ | 類似度 0.45〜0.65 の時だけ bge で採点しても、呼ぶ回数は 78 → 66 回にしか減らない（資料と同じ話題の質問で） | 入れない |
 | 埋め込みの読む量 | 128 トークンでは長いチャンクの後半を読んでいなかった | 1024 トークン |
 | 埋め込みモデル・LLM | 候補は当たりが同じか 1〜2 問の差で、遅い | BGE-M3 Q4_K_M と Qwen2.5-3B のまま |
-| 日本語の埋め込みモデル（ruri-v3 70m・130m・310m） | 資料の検索は良くならず、「答えなし」の判定は悪い（確認用 39 問で 24 → 19〜21）。Web の関係の判定は良く（雑談 40 で空になるのが 16 → 29〜31）、短い発言の分類は同じくらい。130m は短い文が約 2.5 倍速く、メモリは約半分。類似度の尺度が違い、しきい値は測り直しが要る（[design/embedding_models.md](design/embedding_models.md)） | 既定は BGE-M3 のまま。一覧の `tokenizer`・`document_prefix` で選べるようにした |
+| 日本語の埋め込みモデル（ruri-v3 70m・130m・310m） | 資料の検索は良くならず、「答えなし」の判定は悪い（確認用 39 問で 24 → 19〜21）。Web の関係の判定は良く（雑談 40 で空になるのが 16 → 29〜31）、短い発言の分類は同じくらい。130m は短い文が約 2.5 倍速く、メモリは約半分。類似度の尺度が違い、しきい値は測り直しが要る（表は `git show b05cdc5:design/embedding_models.md`） | 既定は BGE-M3 のまま。一覧の `tokenizer`・`document_prefix` で選べるようにした |
+| 主張が根拠から言えるかの判定（mDeBERTa の NLI） | 架空の 60 組で、`supported` 0.3 なら、根拠にない付け足しと無関係な文は全部外れ、正しい言い換えは全部残る。数の違いは 3/10、否定は 2/10、役割の入れ替えは 8/10 を見逃す。主張1文と根拠2件で約 0.19 秒、メモリは約 600〜850 MB。並べ替えのモデルは「関係があるか」を採点するので、代わりにならない（候補の比較は `git show b05cdc5:design/verify_api.md`） | `--verifier` の時だけ使う。数は使う側が照らす |
 | CLI の指示 | 短い指示にしても正解は増えず、引用 ID がなくなる | 変えない |
 | CLI の根拠を短くする（上位3件から 700 字、引用 ID だけでパスと位置は書かない） | 62 問で、1問の時間は約 21 → 11 秒と半分になり、パスの書き写しもなくなる。根拠に答えの入る数は同じ（38/46）なのに、正解は 28/46 → 25/46、答えのない問いを断るのは 15/16 → 13/16 に減った（減った問いと増えた問いの差は小さく、ぶれとも言い切れない） | 短くするだけでは使わない。並べ替えと組にする（次の行） |
 | CLI の短い根拠（japanese-xsmall で並べ替え、上位3件から 900 字、点数で最後の一文を替える、温度 0） | 62 問で、根拠に答えの入る数は 38/46 → 43/46、正解は 28/46 → 35/46（機械の採点）。1問の時間は、同じ条件で測った並べ替えと短い根拠だけで 23.3 → 10.3 秒。調整に使っていない別の分野の資料（28 問）を本物の CLI で比べると、正解 10/20 → 16/20、時間は 26.7 → 13.6 秒（中央値）。「資料に答えが書かれていない可能性」の表示は、答えのない問いの 22/24 で出るが、答えのある問いでも 16/66 で出る | CLI の既定にする（`uv sync --extra rerank` を済ませた時） |
@@ -540,10 +537,10 @@ class SummaryTask(Task):
 ```powershell
 # 生成速度（先に ollama-register で GGUF を Ollama に登録する）
 uv run python scripts/bench_speed.py --output bench_speed.json
+# 今の CLI の回答を測る（付属の例の資料）
+uv run python scripts/bench_qa.py --variants neuracpu_cli,neuracpu_long --output bench_qa.json
 # 他のアプリの資料で、検索付き回答を測る
 uv run python scripts/bench_qa.py --output bench_qa.json --qa-file <質問.json> --source <資料> [--profile <検索設定.toml>] [--system-file <指示.txt>]
-# 答え方の比較（時間がかかる。結果は data/bench/）
-uv run python scripts/bench_answer_styles.py --models neuracpu-qwen2.5-3b --styles search,search-all,search-cliprompt,cli,cli-shortprompt
 # 埋め込みモデルの比較（候補は bench_search_profile.py の CANDIDATE_EMBEDDINGS。無ければ取得する）
 uv run python scripts/bench_search_profile.py --embedding-model bge-m3-q8 --chunks 250:60,700:100 --output data/bench/embed_bge-m3-q8.json
 uv run python scripts/bench_search_profile.py --embedding-model ruri-v3-130m --chunks 250:60 --output data/bench/embed_ruri-v3-130m.json

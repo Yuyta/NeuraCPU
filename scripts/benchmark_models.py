@@ -40,14 +40,18 @@ class ProcessMonitor:
         self.max_cpu = 0.0
         self.thread = threading.Thread(target=self._run, daemon=True)
 
+    def _sample(self) -> bool:
+        try:
+            self.peak_rss = max(self.peak_rss, self.process.memory_info().rss)
+            self.max_cpu = max(self.max_cpu, self.process.cpu_percent(interval=None))
+            return True
+        except (psutil.Error, OSError):
+            return False
+
     def _run(self):
         self.process.cpu_percent(interval=None)
-        while not self.stop_event.wait(0.1):
-            try:
-                self.peak_rss = max(self.peak_rss, self.process.memory_info().rss)
-                self.max_cpu = max(self.max_cpu, self.process.cpu_percent(interval=None))
-            except (psutil.Error, OSError):
-                break
+        while not self.stop_event.wait(0.1) and self._sample():
+            pass
 
     def __enter__(self):
         self.thread.start()
@@ -56,11 +60,45 @@ class ProcessMonitor:
     def __exit__(self, *_):
         self.stop_event.set()
         self.thread.join(timeout=1)
-        try:
-            self.peak_rss = max(self.peak_rss, self.process.memory_info().rss)
-            self.max_cpu = max(self.max_cpu, self.process.cpu_percent(interval=None))
-        except (psutil.Error, OSError):
-            pass
+        self._sample()
+
+
+def run_cases(llm, label: str, model_path: str, threads: int, load_seconds: float, max_tokens: int,
+              pid: int | None = None, speculative: bool = False) -> List[Dict[str, Any]]:
+    """読み込んだモデルに PROMPTS を順に答えさせて測る。pid は、モデルが別のプロセスで動く時に渡す"""
+    records = []
+    with ProcessMonitor(pid) as monitor:
+        rss_after_load = monitor.process.memory_info().rss
+        for case_name, prompt, expected in PROMPTS:
+            started, first_token, output = time.perf_counter(), None, ""
+            for chunk in llm.create_chat_completion(messages=[{"role": "user", "content": prompt}],
+                                                    max_tokens=max_tokens, temperature=0.1, stream=True):
+                text = chunk["choices"][0].get("delta", {}).get("content", "")
+                if text:
+                    first_token = first_token or time.perf_counter()
+                    output += text
+            end = time.perf_counter()
+            ttft = (first_token or end) - started
+            decode = max(0.0, end - started - ttft)
+            try:
+                tokens = len(llm.tokenize(output.encode("utf-8"), add_bos=False))
+            except Exception:  # トークン化を提供しないサーバー
+                tokens = max(1, len(output) // 2)
+            record = {
+                "model": label, "model_path": model_path, "threads": threads,
+                "speculative": speculative, "case": case_name, "load_seconds": round(load_seconds, 3),
+                "ttft_seconds": round(ttft, 3), "tokens": tokens,
+                "tokens_per_second": round(tokens / decode, 3) if decode else 0,
+                "expected_match": any(value.casefold() in output.casefold() for value in expected),
+                "rss_after_load_mb": round(rss_after_load / (1024 * 1024), 1),
+                "peak_rss_mb": round(monitor.peak_rss / (1024 * 1024), 1),
+                "max_cpu_percent": round(monitor.max_cpu, 1),
+                "output": output,
+            }
+            records.append(record)
+            print(f"{label:12} t={threads:2} {case_name:14} {record['tokens_per_second']:6.2f} tok/s TTFT={ttft:.2f}s "
+                  f"RSS={record['peak_rss_mb']:.0f}MB match={record['expected_match']}")
+    return records
 
 
 def main():
@@ -99,38 +137,8 @@ def main():
             started = time.perf_counter()
             llm = Llama(**kwargs)
             load_seconds = time.perf_counter() - started
-            with ProcessMonitor() as monitor:
-                rss_after_load_mb = psutil.Process().memory_info().rss / (1024 * 1024)
-                for case_name, prompt, expected in PROMPTS:
-                    t0 = time.perf_counter()
-                    first_token = None
-                    output = ""
-                    stream = llm.create_chat_completion(
-                        messages=[{"role": "user", "content": prompt}],
-                        max_tokens=args.max_tokens, temperature=0.1, stream=True)
-                    for chunk in stream:
-                        text = chunk["choices"][0].get("delta", {}).get("content", "")
-                        if text:
-                            if first_token is None:
-                                first_token = time.perf_counter()
-                            output += text
-                    end = time.perf_counter()
-                    ttft = first_token - t0 if first_token else end - t0
-                    decode = max(0.0, end - t0 - ttft)
-                    tokens = len(llm.tokenize(output.encode("utf-8"), add_bos=False))
-                    record = {
-                        "model": model_key, "model_path": str(model_path), "threads": thread_count,
-                        "speculative": bool(draft), "case": case_name, "load_seconds": round(load_seconds, 3),
-                        "ttft_seconds": round(ttft, 3), "tokens": tokens,
-                        "tokens_per_second": round(tokens / decode, 3) if decode else 0,
-                        "expected_match": any(value.casefold() in output.casefold() for value in expected),
-                        "rss_after_load_mb": round(rss_after_load_mb, 1),
-                        "peak_rss_mb": round(monitor.peak_rss / (1024 * 1024), 1),
-                        "max_cpu_percent": round(monitor.max_cpu, 1),
-                        "output": output,
-                    }
-                    records.append(record)
-                    print(f"{model_key:12} t={thread_count:2} {case_name:14} {record['tokens_per_second']:6.2f} tok/s TTFT={ttft:.2f}s RSS={record['peak_rss_mb']:.0f}MB match={record['expected_match']}")
+            records += run_cases(llm, model_key, str(model_path), thread_count, load_seconds, args.max_tokens,
+                                 speculative=bool(draft))
             if hasattr(llm, "close"):
                 llm.close()
     if args.bitnet_root:
@@ -142,39 +150,8 @@ def main():
                                         args.context, args.bitnet_port + thread_count)
             load_seconds = time.perf_counter() - started
             try:
-                with ProcessMonitor(client.process.pid) as monitor:
-                    rss_after_load_mb = monitor.process.memory_info().rss / (1024 * 1024)
-                    for case_name, prompt, expected in PROMPTS:
-                        t0 = time.perf_counter()
-                        first_token = None
-                        output = ""
-                        for chunk in client.create_chat_completion(
-                                messages=[{"role": "user", "content": prompt}],
-                                max_tokens=args.max_tokens, temperature=0.1, stream=True):
-                            text = chunk["choices"][0].get("delta", {}).get("content", "")
-                            if text:
-                                if first_token is None:
-                                    first_token = time.perf_counter()
-                                output += text
-                        end = time.perf_counter()
-                        ttft = first_token - t0 if first_token else end - t0
-                        decode = max(0.0, end - t0 - ttft)
-                        try:
-                            tokens = len(client.tokenize(output.encode("utf-8"), add_bos=False))
-                        except Exception:
-                            tokens = max(1, len(output) // 2)
-                        record = {
-                            "model": "BitNet-b1.58-2B-4T", "model_path": args.bitnet_model,
-                            "threads": thread_count, "speculative": False, "case": case_name,
-                            "load_seconds": round(load_seconds, 3), "ttft_seconds": round(ttft, 3),
-                            "tokens": tokens, "tokens_per_second": round(tokens / decode, 3) if decode else 0,
-                            "expected_match": any(value.casefold() in output.casefold() for value in expected),
-                            "rss_after_load_mb": round(rss_after_load_mb, 1),
-                            "peak_rss_mb": round(monitor.peak_rss / (1024 * 1024), 1),
-                            "max_cpu_percent": round(monitor.max_cpu, 1), "output": output,
-                        }
-                        records.append(record)
-                        print(f"BitNet       t={thread_count:2} {case_name:14} {record['tokens_per_second']:6.2f} tok/s TTFT={ttft:.2f}s RSS={record['peak_rss_mb']:.0f}MB match={record['expected_match']}")
+                records += run_cases(client, "BitNet-b1.58-2B-4T", args.bitnet_model, thread_count, load_seconds,
+                                     args.max_tokens, pid=client.process.pid)
             finally:
                 client.close()
     output_path = Path(args.output)

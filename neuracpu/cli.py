@@ -24,7 +24,6 @@ from .search_profile import RERANKER_KEYS
 from .session import AssistantSession, SessionSettings, collect_roots, load_model
 from .tasks import run_request
 
-
 CLI_RERANKER = "japanese-xsmall"
 
 
@@ -75,13 +74,14 @@ def parse_args(argv=None):
 
 
 def settings_from_args(args) -> SessionSettings:
-    known = {"model", "deep_model", "backend", "project", "source", "rag", "web", "threads", "batch_threads", "tune", "context", "speculative",
-             "no_dense", "dense_threshold", "embedding_model", "reranker", "reranker_model"}
+    backend_parser = argparse.ArgumentParser(add_help=False)
+    add_backend_arguments(backend_parser)
+    backend_options = {name: getattr(args, name) for name in vars(backend_parser.parse_args([]))}
     return SessionSettings(
         model=args.model, threads=args.threads, batch_threads=args.batch_threads, context=args.context,
         speculative=args.speculative, backend=args.backend, deep_model=args.deep_model,
         reranker=choose_reranker(args),
-        backend_options={key: value for key, value in vars(args).items() if key not in known},
+        backend_options=backend_options,
         auto_tune=True, measure_machine=args.tune is not False, retune=bool(args.tune),
         rag_enabled=args.rag, extra_sources=list(args.source), web_enabled=args.web)
 

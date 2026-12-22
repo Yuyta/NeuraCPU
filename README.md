@@ -133,7 +133,7 @@ uv run --project <NeuraCPU folder> --no-sync python -X utf8 -m neuracpu ollama-r
 
 ```powershell
 uv run python scripts/retrieval_eval.py --source docs --gold docs/rag_eval.example.jsonl --k 5
-uv run python scripts/rag_eval.py --source docs --gold docs/rag_eval.example.jsonl --model qwen-3b
+uv run python scripts/bench_qa.py --variants neuracpu_cli
 uv run python scripts/benchmark_models.py --models qwen-3b,qwen3-4b --threads 1,2,4,6,8,12
 ```
 

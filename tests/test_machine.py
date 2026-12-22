@@ -106,7 +106,6 @@ def test_arguments_win_and_no_tune_never_measures(pc):
 @pytest.mark.parametrize("text", ["", "{", "[]", '{"version": 1, "machines": {"ID": {"m": {"threads": 99, "batch_threads": 1}}}}',
                                   '{"version": 1, "machines": {"ID": {"m": {"unknown": 1}}}}', '{"version": 1, "machines": {"ID": 3}}'])
 def test_a_broken_file_is_ignored(pc, text):
-    llm = pc()
     pc.path.parent.mkdir()
     pc.path.write_text(text.replace("ID", machine.fingerprint()), encoding="utf-8")
     assert machine.load_saved("m", pc.path) is None

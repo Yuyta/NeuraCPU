@@ -12,10 +12,10 @@
 
 ## 2. 今できること
 
-- `models/catalog.json` に `path`（手元の GGUF）と `is_embedding: true` を書けば、`serve --embedding-model <キー>` で読める
-- この版で、一覧に `tokenizer`（Hugging Face の tokenizer.json）と `document_prefix` を書けるようにした。GGUF の区切り方が元のモデルと違う時も、元と同じベクトルになる（[embedding_models.md](embedding_models.md)）
+- `models/catalog.json` に `path`（手元の GGUF）と `is_embedding: true` を書けば、CLI の `--embedding-model <キー>` で読める。検索サーバーには、まだこの指定がない（いつも bge-m3）
+- 一覧には `tokenizer`（Hugging Face の tokenizer.json）と `document_prefix` も書ける。GGUF の区切り方が元のモデルと違う時も、元と同じベクトルになる
 
-ただし、これでは**検索の索引と `/embed` が同じモデル**になる。発言を分けるために学習し直したモデルは、資料の検索では
+検索サーバーに同じ指定を足しても、**検索の索引と `/embed` が同じモデル**になる。発言を分けるために学習し直したモデルは、資料の検索では
 悪くなることがあるので、検索のモデルを替えずに `/embed` だけ別のモデルで返したい。足りないのはこの点である。
 
 ## 3. 変更の案
@@ -77,8 +77,8 @@ python -m neuracpu serve ... --embed-model router=C:/path/to/folder [--embed-mod
 
 ## 4. 重さ
 
-- メモリ: 検索のモデルに加えて、追加のモデルの分が増える。埋め込みだけのプロセスの最大は、ruri-v3-130m の Q8_0 で約 430 MB、bge-m3 で約 870 MB だった（Python 自体の約 50 MB を含む。[embedding_models.md](embedding_models.md) の表）。ONNX の int8 も同じくらいの見込み（測っていない）
-- 速さ: 短い発言1つで ruri-v3-130m は中央値 32 ms（同じ表）。判定のために発言ごとに1回呼ぶなら問題にならない
+- メモリ: 検索のモデルに加えて、追加のモデルの分が増える。埋め込みだけのプロセスの最大は、ruri-v3-130m の Q8_0 で約 430 MB、bge-m3 で約 870 MB だった（Python 自体の約 50 MB を含む）。ONNX の int8 も同じくらいの見込み（測っていない）
+- 速さ: 短い発言1つで ruri-v3-130m は中央値 32 ms。判定のために発言ごとに1回呼ぶなら問題にならない
 - 使わない時は `--embed-model` を書かなければ、今と同じメモリのまま
 
 ## 5. 決めていないこと
