@@ -5,6 +5,7 @@ LLM を読み込まない純粋な関数だけを置く（テストしやすく�
 from __future__ import annotations
 
 import re
+import unicodedata
 from dataclasses import dataclass
 from typing import List, Tuple
 
@@ -66,6 +67,19 @@ _SYNTHESIS_PATTERN = re.compile(
 def needs_synthesis(query: str) -> bool:
     """いくつもの資料を合わせて考える質問か（長考に回す）。コードの質問は別の扱いなので含めない。"""
     return not any(marker in query for marker in _CODE_MARKERS) and bool(_SYNTHESIS_PATTERN.search(query))
+
+
+# 計算・条件選び・比べる・理由と直し方・いくつも聞く質問。1つの値を答えるだけではない
+_CAREFUL_PATTERN = re.compile(
+    r"合計|合わせ|足す|足し|引い|全部|残り|残って|増え|減っ|減り|差|違う|人分|払う|以内|以上|以下|までに.*(?:そろ|買)|"
+    r"できて|て、|どちら|どっち|より|なぜ|原因|理由|直し方|対策|どれ|まとめて|教えて。.*教えて|"
+    r"\d+\s*(?:人|個|台|脚|回|枚|本)|(?:多|少な|長|短|高|安|早|遅|重|軽)[いく].{0,8}(?:のは|できるのは)|"
+    r"と、|、[^、]{1,12}、|[^、。]+と、?[^、。]+(?:を教えて|は？$|は\?$)")
+
+
+def needs_careful_memo(query: str) -> bool:
+    """長考で、候補ごとに条件を書き出させる質問か（1つのことを聞くだけなら、短いメモで足りる）"""
+    return bool(_CAREFUL_PATTERN.search(unicodedata.normalize("NFKC", query)))
 
 
 @dataclass

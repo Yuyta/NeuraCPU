@@ -32,6 +32,7 @@ NeuraCPU は、**GPU を使わず CPU だけで動くローカル AI アシス�
 | ルーター | `neuracpu/router.py` | 難しさの判定、Web 検索の要否、検索の件数と根拠の文字数の配分（LLM を使わない関数だけ） |
 | 根拠集め | `neuracpu/evidence.py` | ローカル検索・Web 検索・プロジェクト構成を配分どおりに1つの根拠にまとめる |
 | 資料を合わせる部品 | `neuracpu/synthesis.py` | 手元の資料と Web を集め、つながる資料を足し、食い違いと計算を確かめる（LLM は使わない。長考と検索サーバーの `combine` が使う） |
+| 資料を絞る部品 | `neuracpu/focus.py` | 長考に読ませる資料を、reranker で質問と関係のあるものだけに絞り、固有の名前をたどって別の資料を足す（CLI の長考だけが使う） |
 | 指示文 | `neuracpu/prompts.py` | system の指示、検算の指示、根拠と質問の組み立て |
 | 管理コマンド | `neuracpu/commands.py` | `/sources` `/apply` などの登録簿 |
 | 推論バックエンド | `neuracpu/llm/` | `llama.cpp`（既定）・`bitnet`・`openai-compatible` の登録簿。同じ形（`ChatModel`）で呼ぶ |
@@ -73,7 +74,9 @@ NeuraCPU/
 │   ├── bench_search_profile.py  検索の設定と埋め込みモデルの比較（search_qa.jsonl の質問を使う）
 │   ├── search_qa.jsonl
 │   ├── bench_synthesis.py    いくつもの資料を合わせる質問での、答え方の比較（synthesis_qa.jsonl の質問を使う）
-│   ├── synthesis_qa.jsonl
+│   ├── synthesis_qa.jsonl    方法を決めるのに使った質問
+│   ├── synthesis_fresh_qa.jsonl  比べる時だけに使う質問
+│   ├── long_documents.py     答えの文を長い案内文に埋める（bench_synthesis.py の --long）
 │   ├── download_models.py    モデルを先に取得
 │   └── make_diagrams.py
 ├── design/                 まだ実装していない設計案（/embed の追加モデル）
@@ -173,6 +176,14 @@ NeuraCPU/
 3. **古い版を外す**: 題名が、年や「旧」「改訂」だけの違いなら同じ案内の別の版とみなし、新しいものだけを残す。日付は、題名か冒頭の「更新日」などに書かれたものだけを使う。ファイルの更新日時は、写しただけで変わるので使わない。
 4. **絞る**: 質問に近い 5 件を、合わせて 900 字に収め、古い順に並べる。
 5. **食い違いを調べる**: 質問の言葉のすぐ後ろの数が、同じ単位で違う所を探す。個人のブログより他を、古いものより新しいものを使い、負けた側の文は外す。決められなければ、両方の値を伝えるように書き添える。別のものの数を比べないように、質問の言葉を全部含む資料どうしだけを比べるので、見落としはある。
+
+長考では、`japanese-xsmall` の reranker が使える時は、日本語の質問の資料を別の方法で集めます（`focus.focus`）。上の方法はいつも5件ほどを渡しますが、その6割は質問と関係がなく、小さなモデルが関係のない資料の値を答えに混ぜる原因になっていました。
+
+1. **広めに集める**: 手元の資料の上位 8 箇所と、Web の記事の概要を 6 件まで。質問に出る珍しい固有の名前（型番など）があるのに検索で見つからなかった箇所も、4 つまで足す。Web は概要の点数で 3 件を選び、その本文だけを読む。
+2. **点数を付ける**: 続きの文を 60 字ほどずつまとめ、題名と見出しを付けて点数を付ける。一番高い点数を、その箇所の点数にする。上位 3 箇所、一番との差が 4.0 以内の箇所、質問の固有の名前がある箇所を残す。よく合う 2 箇所は、すぐ前と後ろの箇所も読む。
+3. **たどる**: 残した箇所の、質問に合う段落に出る固有の名前（4 つ以下の資料にしか出ない語）を手がかりに、別の箇所を 2 つまで足す。合わせて 5 箇所まで。
+4. **段落を抜き出す**: 1 箇所から 260 字まで、固有の名前が出る段落、点数の高い段落の順に、段落ごと取る。答えの段落には質問の言葉が出てこないことがある（「自動ドア」の手引きの「青く点滅する時は…」など）ので、ほかの資料から得た手がかりの語も使う。合計は残り時間で読める量に収める。
+5. 食い違いの扱いは同じ。ただし `deep_memo` を書いたモデル（[4.5](#45-モデル)）には、負けた側の文も日付つきで渡し、モデルに選ばせる（別のものの数を食い違いと間違えて、要る文を消すことがあるため）。
 
 長考（`tasks/deep_qa.py`）の流れ。`/deep`、または比べる・計算する・いくつも聞く質問で始まります。
 
@@ -379,7 +390,7 @@ uv run --project <NeuraCPU の場所> --no-sync python -X utf8 -m neuracpu ollam
 - 版を上げる時は、新しい版の `revision`・`sha256`・`size` を書き換え、[7](#7-評価と計測) の評価で前の版と比べる。埋め込みモデルのファイルが変わると、索引は作り直しになる（埋め込みの同一性にファイルの大きさと更新時刻が入る）。
 - `catalog.json` の項目では、これらは任意。書いた項目だけ確かめる。
 
-この PC だけで別のモデルを試す時は、コードを変えずに `models/catalog.json`（Git 管理外）へ同じ形の項目を書きます。キーは `repo_id`＋`filename`（取得する GGUF）か `path`（手元の GGUF）、任意で `backend`、`load_options`（llama.cpp の読み込み設定の上書き。`n_gpu_layers` は常に 0）、`generation`（温度などの生成設定の上書き）、`server_url`・`server_model`（`openai-compatible` 用）です。埋め込みモデルには `query_prefix`（質問の埋め込みの前にだけ付ける指示。Qwen3-Embedding のように質問と資料で書き方を変えるモデル用）と `document_prefix`（資料のチャンクと Web の記事の冒頭の前に付ける文。ruri-v3 の「検索文書: 」など）も書けます。`tokenizer` に Hugging Face の tokenizer.json（`repo_id`＋`filename`＋任意で `revision`・`sha256`・`size`、または `path`）を書くと、llama.cpp の代わりにそれで区切ります。変換した GGUF の区切り方が元のモデルと違う時に使います（tokenizers が要ります。`uv sync --extra rerank` で入ります）。`document_prefix` と `tokenizer` は埋め込みの同一性に入り、変えると索引を作り直します。書かないモデル（bge-m3）の同一性は変わりません。
+この PC だけで別のモデルを試す時は、コードを変えずに `models/catalog.json`（Git 管理外）へ同じ形の項目を書きます。キーは `repo_id`＋`filename`（取得する GGUF）か `path`（手元の GGUF）、任意で `backend`、`load_options`（llama.cpp の読み込み設定の上書き。`n_gpu_layers` は常に 0）、`generation`（温度などの生成設定の上書き）、`thinking`（`false` なら、Qwen3.5 のような ChatML のモデルに思考を書かせず、すぐに答えさせる。llama.cpp の時だけ）、`deep_memo`（`"by_question"` なら、長考の指示を質問で変える。1つのことを聞くだけなら短いメモ、計算・条件選び・理由などは候補ごとに条件を書き出させる）、`server_url`・`server_model`（`openai-compatible` 用）です。埋め込みモデルには `query_prefix`（質問の埋め込みの前にだけ付ける指示。Qwen3-Embedding のように質問と資料で書き方を変えるモデル用）と `document_prefix`（資料のチャンクと Web の記事の冒頭の前に付ける文。ruri-v3 の「検索文書: 」など）も書けます。`tokenizer` に Hugging Face の tokenizer.json（`repo_id`＋`filename`＋任意で `revision`・`sha256`・`size`、または `path`）を書くと、llama.cpp の代わりにそれで区切ります。変換した GGUF の区切り方が元のモデルと違う時に使います（tokenizers が要ります。`uv sync --extra rerank` で入ります）。`document_prefix` と `tokenizer` は埋め込みの同一性に入り、変えると索引を作り直します。書かないモデル（bge-m3）の同一性は変わりません。
 
 ```json
 {
@@ -387,6 +398,8 @@ uv run --project <NeuraCPU の場所> --no-sync python -X utf8 -m neuracpu ollam
                      "description": "Qwen3 4B（推奨の温度）", "generation": {"temperature": 0.7, "top_p": 0.8}},
   "my-gguf":        {"path": "D:/models/new-model-Q4_K_M.gguf", "description": "手元の新しいモデル",
                      "load_options": {"n_batch": 512}},
+  "qwen3.5-4b":     {"path": "D:/models/Qwen3.5-4B-Q4_K_M.gguf", "description": "長考用（--deep-model qwen3.5-4b）",
+                     "thinking": false, "deep_memo": "by_question"},
   "ollama-qwen3":   {"backend": "openai-compatible", "server_url": "http://127.0.0.1:11434/v1",
                      "server_model": "qwen3:4b", "description": "Ollama で動かす"}
 }
@@ -487,7 +500,7 @@ class SummaryTask(Task):
 | `scripts/benchmark_models.py` | モデル × スレッド数の読み込み時間・TTFT・tokens/s・RSS・CPU 使用率（`--bitnet-root` で BitNet も） | `uv run python scripts/benchmark_models.py --models qwen-3b,qwen3-4b --threads 1,2,4,6,8,12` |
 | `scripts/bench_speed.py` | 同じ質問での生成速度を llama-cpp-python と Ollama で比較（会話 Agent の指示は中立の文。アプリの指示で測る時は `--agent-system-file`） | `.\.venv\Scripts\python.exe scripts\bench_speed.py` |
 | `scripts/bench_qa.py` | 検索付き回答の正確さと待ち時間。`neuracpu_cli` は本物の CLI の処理をそのまま通し、`neuracpu_long` は並べ替えを使わない時、`ollama_*` は Ollama のモデルで根拠の渡し方を比べる（`--variants`）。他のアプリの資料は `--qa-file`（`[[質問, [期待する語, ...]], ...]` の JSON か、下の形の JSONL）と `--source`、設定は `--profile`・`--system-file` で渡す | `uv run python scripts/bench_qa.py --variants neuracpu_cli` |
-| `scripts/bench_synthesis.py` | いくつもの資料を合わせないと答えられない質問（作った話の 66 問。比べる・新旧・食い違い・たどる・計算など）での、今までの答え方と長考の正解の数と時間。`--method retrieval` は LLM を使わず、資料がそろうかだけを見る。本物の Web は使わない | `uv run python scripts/bench_synthesis.py --split blind --model <Ollama のモデル>` |
+| `scripts/bench_synthesis.py` | いくつもの資料を合わせないと答えられない質問（作った話の 66 問。比べる・新旧・食い違い・たどる・計算など）での、今までの答え方と長考の正解の数と時間。`--method retrieval` は LLM を使わず、資料とその文がそろうか、無関係な資料がいくつ入るかを見る。`--reranker` で資料を絞る時、`--long` で答えの文が長い資料に埋まっている時、`--backend llama.cpp` で CLI と同じ読み込み方の時を測る。方法を決めるのに使っていない 31 問は `--qa scripts/synthesis_fresh_qa.jsonl`。本物の Web は使わない | `uv run python scripts/bench_synthesis.py --split blind --model <Ollama のモデル>` |
 | `scripts/bench_search_profile.py` | 検索サーバーの設定ごとの当たり（`/search` と同じ処理で、上位に正解の資料が入るか・根拠に答えが入るか・「答えなし」の判定）、検索時間、索引の MB。LLM は使わない。`--chunks 250:60:align` で文の頭から切る比較、`--embed-max-tokens` で埋め込みの読む量の比較。資料は決まった版の NeuraCPU 自身の文書、質問は `scripts/search_qa.jsonl`（78問、うち答えなし40問、調整用と確認用に半分ずつ）。`--reranker` で `min_rerank` の値の比較（`--reranker-model` でモデル、`--rerank-order` で並べ替え） | `uv run python scripts/bench_search_profile.py` |
 
 評価用の JSONL は 1 行 1 問で、`query`、`relevant_sources`（検索で出てほしいファイル名）、`expected_contains`（回答に含まれてほしい語）を持ちます。

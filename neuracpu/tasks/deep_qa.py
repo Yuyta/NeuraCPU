@@ -7,10 +7,13 @@ from __future__ import annotations
 
 import threading
 import time
-from typing import TYPE_CHECKING, List, Optional
+from typing import TYPE_CHECKING, Callable, List, Optional
 
-from ..prompts import DEEP_SYSTEM, deep_user_content
-from ..router import needs_synthesis, should_search_web
+from ..evidence import is_japanese
+from ..focus import GAPS, focus
+from ..model_manager import get_model_spec
+from ..prompts import DEEP_BRIEF, DEEP_CAREFUL, DEEP_SYSTEM, deep_user_content
+from ..router import needs_careful_memo, needs_synthesis, should_search_web
 from ..synthesis import collect, format_sources, shorten, wrong_sums
 from ..web_sources import WebSources, default_web
 from .base import Task, TaskRequest, get_task, register_task
@@ -41,14 +44,25 @@ def answer_part(text: str) -> str:
     return answer.strip() if mark else ""
 
 
+def memo_by_question(session: "AssistantSession") -> bool:
+    """今のモデルは、質問で指示を変え、食い違う資料の新旧も自分で選べるか（モデル一覧の `deep_memo`）"""
+    return (get_model_spec(session.model_name) or {}).get("deep_memo") == "by_question"
+
+
+def instructions(session: "AssistantSession", question: str) -> str:
+    if not memo_by_question(session):
+        return DEEP_SYSTEM
+    return DEEP_CAREFUL if needs_careful_memo(question) else DEEP_BRIEF
+
+
 def think(session: "AssistantSession", question: str, sources: List[dict], notes: List[str],
           started: float, limit: float = LIMIT_SECONDS) -> Optional[str]:
     """メモを書かせ、検算して、答えを返す"""
-    messages = session.chat_messages(DEEP_SYSTEM, deep_user_content(format_sources(sources), notes, question),
-                                     history_chars=200)
+    messages = session.chat_messages(instructions(session, question),
+                                     deep_user_content(format_sources(sources), notes, question), history_chars=200)
     stop_at = started + limit - RESERVE_SECONDS
     draft = session.generate(messages, temperature=0.0, max_tokens=MEMO_TOKENS, stop_at=stop_at)
-    cut = time.time() >= stop_at  # 答えの途中で切れたかもしれない
+    cut = session.cut_off  # 答えの途中で切れたかもしれない
     if draft is None:
         return None
     answer, wrong = answer_part(draft), wrong_sums(draft)
@@ -66,9 +80,9 @@ def think(session: "AssistantSession", question: str, sources: List[dict], notes
     return (answer_part(final) or final.strip()) if final else (answer or None)
 
 
-def read_instructions(session: "AssistantSession") -> threading.Thread:
+def read_instructions(session: "AssistantSession", question: str) -> threading.Thread:
     """資料を集めている間に、いつも同じ指示文をモデルに読ませておく（続きから読めるので、後の待ち時間が減る）"""
-    messages = [{"role": "system", "content": DEEP_SYSTEM}, {"role": "user", "content": "<資料>"}]
+    messages = [{"role": "system", "content": instructions(session, question)}, {"role": "user", "content": "<資料>"}]
     reader = threading.Thread(target=session.generate, args=(messages,), daemon=True,
                               kwargs={"temperature": 0.0, "max_tokens": 1, "show": False})
     reader.start()
@@ -98,22 +112,36 @@ class DeepQATask(Task):
         with session.deep_thinking():
             started = time.time()
             session.emit("[長考] 資料を集めています")
-            reader = read_instructions(session)
+            reader = read_instructions(session, request.question)
+
+            def room() -> int:
+                """読ませてよい字数。指示文を読み終えてから、残り時間で決める"""
+                reader.join()
+                tuned = session.settings.tuned.get(session.model_name)
+                return readable_chars(started, tokens_per_second=tuned.read_tokens_per_second if tuned else None)
+
             try:
-                found = self._collect(session, request.question)
+                found = self._collect(session, request.question, room)
             finally:
                 reader.join()
             if found["sources"]:
                 return self._answer(session, request.question, found, started)
         return get_task("grounded_qa").run(request, session)
 
-    def _collect(self, session: "AssistantSession", question: str) -> dict:
+    def _collect(self, session: "AssistantSession", question: str, room: Callable[[], int]) -> dict:
         web, names = None, []
         if session.settings.web_enabled:
             web = self._web(session)
             # 天気と為替は、それを聞いている質問の時だけ答える。はてなは雑談に近い記事が多いので、新しい話の時だけ
             names = ["weather", "exchange", web.default_name] + (["hatena"] if should_search_web(question) else [])
-        found = collect(question, session.rag, web=web, web_names=names)
+        reranker = session.get_reranker() if is_japanese(question) else None  # 日本語専用のモデルなので
+        gap = GAPS.get(getattr(reranker, "model_key", ""))
+        if gap is None:
+            found = collect(question, session.rag, web=web, web_names=names)
+            found["sources"] = shorten(question, found["sources"], room())
+        else:
+            found = focus(question, session.rag, reranker.score, gap=gap, web=web, web_names=names,
+                          max_chars=room, settle=not memo_by_question(session))
         for name, reason in found["skipped"].items():
             session.emit(f"[Web] {name}: {reason}")
         return found
@@ -123,10 +151,7 @@ class DeepQATask(Task):
         session.emit(f"[長考] {len(found['sources'])}件 / {time.time() - started:.1f}s{notes}")
         # 決着の付いた食い違いは資料から外してあるので、注意書きは両方の値を伝える時だけ渡す
         open_notes = [conflict["note"] for conflict in found["conflicts"] if conflict["use"] is None]
-        tuned = session.settings.tuned.get(session.model_name)
-        speed = tuned.read_tokens_per_second if tuned else None
-        sources = shorten(question, found["sources"], readable_chars(started, tokens_per_second=speed))
-        answer = think(session, question, sources, open_notes, started)
+        answer = think(session, question, found["sources"], open_notes, started)
         if answer is None:
             session.emit("[長考] 答えを書けませんでした。質問を分けるか、軽いモデルで試してください。")
             return None

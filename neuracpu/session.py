@@ -40,7 +40,7 @@ class SessionSettings:
     measure_machine: bool = True  # 初めての PC やモデルで測る。False なら保存した値か推定だけを使う
     retune: bool = False  # 保存した値があっても測り直す
     tuned: Dict[str, machine.Tuning] = field(default_factory=dict)  # モデルごとに決めた値
-    # 根拠の並べ替えに使うモデル。None なら使わない。長考では使わない（資料の集め方が違い、効果を測っていないため）
+    # 根拠の並べ替えに使うモデル。None なら使わない。長考では、関係のある資料だけに絞るのに使う（focus.py）
     reranker: Optional[str] = None
     deep_model: Optional[str] = None  # 長考（/deep）の時だけ使うモデル。None なら model と同じ
 
@@ -91,6 +91,7 @@ class AssistantSession:
         self._deep_llm: Optional[ChatModel] = None
         self._reranker: Any = None
         self.web_sources = None  # 長考の Web 検索。初めて使う時に作る
+        self.cut_off = False  # 直前の生成が、長さか時間の上限で途中で終わったか
 
     # --- 情報源とプロジェクト ---
     def refresh_index(self, force: bool = False) -> None:
@@ -144,6 +145,7 @@ class AssistantSession:
         t_start = time.time()
         first_token = None
         response_text = ""
+        self.cut_off = False
         params: Dict[str, Any] = {"max_tokens": max_tokens, "temperature": temperature,
                                   "frequency_penalty": 0.0, "presence_penalty": 0.0, **options}
         params.update((get_model_spec(self.model_name) or {}).get("generation") or {})
@@ -153,12 +155,14 @@ class AssistantSession:
             stream = self.llm.create_chat_completion(messages=messages, **params, stream=True)
             for chunk in stream:
                 content = chunk["choices"][0].get("delta", {}).get("content", "")
+                self.cut_off = chunk["choices"][0].get("finish_reason") == "length"
                 if content:
                     if first_token is None:
                         first_token = time.time()
                     emit(content, end="", flush=True)
                     response_text += content
                 if stop_at is not None and time.time() >= stop_at:
+                    self.cut_off = True
                     break
             emit()
             end = time.time()
