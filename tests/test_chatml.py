@@ -1,4 +1,6 @@
 """思考を書かせないモデル（llm/chatml.py）。モデルは読み込まず、読み直しを減らす所だけを確かめる。"""
+import ctypes
+
 import numpy as np
 import pytest
 
@@ -6,7 +8,7 @@ pytest.importorskip("llama_cpp")
 
 from neuracpu.llm import llama_cpp_backend  # noqa: E402
 from neuracpu.llm.base import BackendConfig  # noqa: E402
-from neuracpu.llm.chatml import END, HEADS_KEPT, REPLY, Head, QuietLlama, render  # noqa: E402
+from neuracpu.llm.chatml import END, HEADS_KEPT, REPLY, Head, QuietLlama, _load, _save, render  # noqa: E402
 
 SYSTEM = {"role": "system", "content": "短く答えます。"}
 ASK = {"role": "user", "content": "本館は何階？"}
@@ -36,7 +38,7 @@ class TextLlama(QuietLlama):
         known = next((head for head in self._heads if head.text == text), None)
         if known is None:
             self.heads_read += 1
-            known = Head(text, self._tokens(text), None)
+            known = Head(text, self._tokens(text), (ctypes.c_uint8 * 2)(1, 2))
             self._heads = [*self._heads, known][-HEADS_KEPT:]
         return known
 
@@ -71,15 +73,55 @@ def test_the_same_instructions_are_read_once():
     assert (model.heads_read, model.restored) == (1, 2)
 
 
-@pytest.mark.parametrize("draft", ["3階です。", "3階で"])  # 途中で止めると、最後の文字は届かないことがある
-def test_a_follow_up_continues_from_the_written_answer(draft):
+@pytest.mark.parametrize("draft, unread", [("3階です。", ""), ("3階で", ""), ("3階です。です", "です")])
+def test_a_follow_up_continues_from_the_written_answer(draft, unread):  # 途中で止めると、最後の文字は片方にだけある
     model = TextLlama()
     answer(model, [SYSTEM, ASK])
     before = "".join(map(chr, model.input_ids[:model.n_tokens]))
     order = {"role": "user", "content": "短く"}
     answer(model, [SYSTEM, ASK, {"role": "assistant", "content": draft}, order])
-    assert model.prompts[-1] == before + END + render([order]) + REPLY
+    assert model.prompts[-1] == before + unread + END + render([order]) + REPLY
     assert model.restored == 1
+
+
+def test_the_instructions_are_read_once_even_after_a_restart(tmp_path):
+    (tmp_path / "m.gguf").write_bytes(b"model")
+
+    def start():
+        model = TextLlama()
+        model.model_path, model.n_ctx = str(tmp_path / "m.gguf"), lambda: 512
+        return model
+
+    first, second, updated = start(), start(), start()
+    first.prepare(["指示A", "指示B"], tmp_path / "heads")
+    second.prepare(["指示A", "指示B"], tmp_path / "heads")
+    assert (first.heads_read, second.heads_read, len(second._heads)) == (2, 0, 2)
+    updated.prepare(["指示A", "指示C"], tmp_path / "heads")
+    assert updated.heads_read == 1
+    assert len(list((tmp_path / "heads").iterdir())) == 2  # 使わなくなった指示Bのものは残さない
+
+
+def test_a_state_that_cannot_be_restored_is_read_again(tmp_path, monkeypatch):
+    (tmp_path / "m.gguf").write_bytes(b"model")
+    models = [TextLlama(), TextLlama()]
+    for model in models:
+        model.model_path, model.n_ctx = str(tmp_path / "m.gguf"), lambda: 512
+    models[0].prepare(["指示A"], tmp_path)
+
+    def refuse(head):
+        raise RuntimeError("戻せません")
+
+    monkeypatch.setattr(models[1], "_restore", refuse)
+    models[1].prepare(["指示A"], tmp_path)
+    assert models[1].heads_read == 1
+
+
+def test_a_broken_state_file_is_not_used(tmp_path):
+    path = tmp_path / "a.head"
+    _save(path, (ctypes.c_uint8 * 4)(1, 2, 3, 4))
+    assert bytes(_load(path)) == bytes([1, 2, 3, 4])
+    path.write_bytes(path.read_bytes()[:-1])
+    assert _load(path) is None and _load(tmp_path / "none.head") is None
 
 
 def test_a_different_answer_is_read_from_the_instructions():

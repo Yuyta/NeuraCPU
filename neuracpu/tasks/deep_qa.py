@@ -110,6 +110,9 @@ class DeepQATask(Task):
     def run(self, request: TaskRequest, session: "AssistantSession") -> Optional[str]:
         session.rag.refresh_if_changed(session.roots, interval_seconds=30)
         with session.deep_thinking():
+            if memo_by_question(session) and hasattr(session.llm, "prepare"):
+                # 初めての時は 20 秒ほどかかる。30 秒の目安に入れると、答えを考える時間がなくなる
+                session.llm.prepare([DEEP_BRIEF, DEEP_CAREFUL])
             started = time.time()
             session.emit("[長考] 資料を集めています")
             reader = read_instructions(session, request.question)

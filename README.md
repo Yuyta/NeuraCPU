@@ -36,7 +36,7 @@ Questions that compare, add up or ask for several things switch to a slower "dee
 uv run python main.py --deep-model <key>        # optional: a larger model for deep mode only
 ```
 
-With the optional reranker installed (`uv sync --extra rerank`), Japanese questions in deep mode read only the sentences that fit the question, which leaves time for a better model. Qwen3.5 4B works well there; add a local GGUF of it to `models/catalog.json` and pass its key to `--deep-model`. It stays loaded next to the usual model, so it needs about 3 GB more RAM.
+With the optional reranker installed (`uv sync --extra rerank`), Japanese questions in deep mode read only the sentences that fit the question, which leaves time for a better model. Qwen3.5 4B works well there; add a local GGUF of it to `models/catalog.json` and pass its key to `--deep-model`. It stays loaded next to the usual model, so it needs about 3 GB more RAM, and its very first use takes about 20 seconds longer.
 
 ```json
 {

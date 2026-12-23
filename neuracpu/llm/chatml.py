@@ -6,15 +6,23 @@ Qwen3.5 のような ChatML のモデルに、空の思考を先に置いて、�
 なるので、次の2つの時は、読んだ状態をそのまま使う。
 - 指示文（system）が同じ時: 指示文を読んだ直後の状態を控えておき、そこへ戻す
 - 書いたばかりの答えに続けて聞く時: 答えを書いた時の状態のまま、続きだけを読む
+
+いつも使う指示文の状態は、ファイルにも残す（prepare）。起動のたびに 10 秒ほどかけて読み直さないため。
 """
 from __future__ import annotations
 
 import ctypes
+import hashlib
+import os
+from pathlib import Path
 from typing import Any, Dict, Iterator, List, NamedTuple, Optional, Sequence
 
 import llama_cpp
 from llama_cpp import Llama
 
+from ..paths import DATA_DIR
+
+HEADS_DIR = DATA_DIR / "heads"
 EMPTY_THOUGHT = "<think>\n\n</think>\n\n"
 REPLY = "<|im_start|>assistant\n" + EMPTY_THOUGHT
 END = "<|im_end|>\n"
@@ -32,12 +40,50 @@ def render(messages: Sequence[Dict[str, str]]) -> str:
                    for m in messages)
 
 
+def head_text(system: str) -> str:
+    """質問の頭の「<|im_start|>user\n」までは、いつも同じ"""
+    return render([{"role": "system", "content": system}]) + "<|im_start|>user\n"
+
+
+def _digest(*parts: Any) -> str:
+    return hashlib.sha256("|".join(map(str, parts)).encode("utf-8")).hexdigest()[:16]
+
+
 class QuietLlama(Llama):
     def __init__(self, **kwargs: Any):
         super().__init__(**kwargs)
         self._heads: List[Head] = []
         self._asked: List[Dict[str, str]] = []  # 直前に聞いた内容
         self._asked_tokens = 0
+
+    def prepare(self, systems: Sequence[str], folder: Path = HEADS_DIR) -> None:
+        """指示文を先に読んでおく。前に残したファイルがあれば、読む代わりにそれを使う"""
+        missing = [text for text in map(head_text, systems) if text not in {head.text for head in self._heads}]
+        if not missing:
+            return
+        path = Path(self.model_path).resolve()
+        file = path.stat()
+        model = _digest(path)
+        names = {head_text(system): f"{model}-{_digest(file.st_size, file.st_mtime_ns, self.n_ctx(), llama_cpp.__version__, system)}.head"
+                 for system in systems}
+        told = False
+        for text in missing:
+            state = _load(folder / names[text])
+            if state is not None:
+                head = Head(text, self._tokens(text), state)
+                try:
+                    self._restore(head)
+                    self._heads = [*self._heads, head][-HEADS_KEPT:]
+                    continue
+                except RuntimeError:
+                    pass  # 読み込みの設定（load_options）が変わると戻せない。読み直して残し直す
+            if not told:
+                print("[LLM] 指示文を読んでいます（このモデルを初めて使う時だけ、20 秒ほど）")
+                told = True
+            _save(folder / names[text], self._head(text).state)
+        for old in folder.glob(f"{model}-*.head"):  # 指示文かモデルが変わる前のもの
+            if old.name not in names.values():
+                old.unlink(missing_ok=True)
 
     def create_chat_completion(self, messages: List[Dict[str, str]], stream: bool = False, **params: Any) -> Any:
         tokens = self._follow_up(messages) or self._from_start(messages)
@@ -69,16 +115,16 @@ class QuietLlama(Llama):
         said = self.detokenize(self.input_ids[self._asked_tokens:self.n_tokens].tolist()).decode("utf-8", "ignore").strip()
         given = messages[count]["content"].strip()
         # 途中で止めた時は、最後の1〜2トークンが片方にだけある
-        if messages[count]["role"] != "assistant" or not said or not (said.startswith(given) or given.startswith(said)):
+        if messages[count]["role"] != "assistant" or not (said.startswith(given) or given.startswith(said)):
             return None
-        return [*self.input_ids[:self.n_tokens].tolist(), *self._tokens(END + render(messages[count + 1:]) + REPLY)]
+        rest = given[len(said):] + END + render(messages[count + 1:]) + REPLY
+        return [*self.input_ids[:self.n_tokens].tolist(), *self._tokens(rest)]
 
     def _from_start(self, messages: Sequence[Dict[str, str]]) -> List[int]:
         text = render(messages) + REPLY
         if messages[0]["role"] != "system":
             return self._tokens(text)
-        # 質問の頭の「<|im_start|>user\n」までは、いつも同じ
-        head = self._head(render(messages[:1]) + "<|im_start|>user\n")
+        head = self._head(head_text(messages[0]["content"]))
         if not text.startswith(head.text):
             return self._tokens(text)
         self._restore(head)
@@ -107,3 +153,25 @@ class QuietLlama(Llama):
         self.input_ids[:len(head.tokens)] = head.tokens
         self.n_tokens = len(head.tokens)
         self._requires_eval = True
+
+
+def _load(path: Path) -> Any:
+    """残した状態。無いか壊れていれば None"""
+    try:
+        data = path.read_bytes()
+    except OSError:
+        return None
+    if hashlib.sha256(data[32:]).digest() != data[:32]:
+        return None
+    return (ctypes.c_uint8 * (len(data) - 32)).from_buffer_copy(data, 32)
+
+
+def _save(path: Path, state: Any) -> None:
+    """残せなくても続ける（次の起動でまた読む）"""
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        temporary = path.with_suffix(f".{os.getpid()}.tmp")
+        temporary.write_bytes(hashlib.sha256(state).digest() + bytes(state))
+        os.replace(temporary, path)
+    except OSError as exc:
+        print(f"[LLM] 指示文の状態を保存できません: {exc}")

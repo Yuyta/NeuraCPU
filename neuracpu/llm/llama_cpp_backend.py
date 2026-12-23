@@ -17,7 +17,11 @@ from ..model_manager import get_model_path
 from .base import BackendConfig, register_backend
 
 # モデル一覧の `load_options` で上書きできる読み込み設定
-DEFAULT_LOAD_OPTIONS = {"n_batch": 256, "n_ubatch": 128}
+DEFAULT_LOAD_OPTIONS = {
+    "n_batch": 256, "n_ubatch": 128,
+    # CPU 向けに並べ替えた重みを別に持つので、ファイルを割り当てたままだと、Windows では同じ重みが二重にメモリに残る
+    "use_mmap": False,
+}
 
 
 @register_backend("llama.cpp", "llama-cpp-python で GGUF を読み込む（CPU のみ）")
