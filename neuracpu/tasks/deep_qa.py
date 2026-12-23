@@ -9,12 +9,13 @@ import threading
 import time
 from typing import TYPE_CHECKING, Callable, List, Optional
 
+from ..arithmetic import wrong_end_time, wrong_sums
 from ..evidence import is_japanese
 from ..focus import GAPS, focus
 from ..model_manager import get_model_spec
 from ..prompts import DEEP_BRIEF, DEEP_CAREFUL, DEEP_SYSTEM, deep_user_content
 from ..router import needs_careful_memo, needs_synthesis, should_search_web
-from ..synthesis import collect, format_sources, shorten, wrong_sums
+from ..synthesis import collect, format_sources, shorten
 from ..web_sources import WebSources, default_web
 from .base import Task, TaskRequest, get_task, register_task
 
@@ -24,8 +25,9 @@ if TYPE_CHECKING:
 # 質問を受けてから答え終わるまでの目安。最後の RESERVE_SECONDS は、答えだけを書く時間に残す
 LIMIT_SECONDS = 30.0
 RESERVE_SECONDS = 7.0
-# 締め切りを過ぎても、答えだけを書くためにこれだけは待つ（何も答えないよりよいため）
-GRACE_SECONDS = 5.0
+# 締め切りを過ぎても、答えだけを書くためにこれだけは待つ（途中で切れた答えは役に立たないため）。
+# ふだんは 3〜5 秒で書き終わる。他の処理で PC が遅い時に効く
+GRACE_SECONDS = 12.0
 # 読ませる量を決める目安。1秒に読める資料の字数（指示や注意書きを読む時間も入れて、控えめにしてある）。
 # 30 秒に収まることを確かめた PC の値で、その PC を machine.py で測ると毎秒 68 トークンになる。
 # 他の PC では、測った速さに比例させる
@@ -66,6 +68,9 @@ def think(session: "AssistantSession", question: str, sources: List[dict], notes
     if draft is None:
         return None
     answer, wrong = answer_part(draft), wrong_sums(draft)
+    if answer and not wrong:
+        end = wrong_end_time(question, draft, answer)
+        wrong = [end] if end else []
     if answer and not wrong and not cut:
         return answer
     if wrong:

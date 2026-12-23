@@ -11,7 +11,9 @@ from __future__ import annotations
 
 import argparse
 import importlib.util
+import threading
 import time
+from contextlib import contextmanager
 from pathlib import Path
 
 from .commands import QUIT, dispatch
@@ -25,6 +27,7 @@ from .session import AssistantSession, SessionSettings, collect_roots, load_mode
 from .tasks import run_request
 
 CLI_RERANKER = "japanese-xsmall"
+UNLOAD_MINUTES = 5.0
 
 
 def reranker_installed() -> bool:
@@ -56,6 +59,9 @@ def parse_args(argv=None):
     parser.add_argument("--tune", action=argparse.BooleanOptionalAction, default=None,
                         help="--tune はスレッド数を測り直す。--no-tune は測らず、CPU の数から決める。"
                              "どちらもなければ、初めての PC やモデルの時だけ測る")
+    parser.add_argument("--unload-after", type=float, default=UNLOAD_MINUTES, metavar="分",
+                        help=f"入力がこの時間なければ、モデルをメモリから下ろす（既定 {UNLOAD_MINUTES:g} 分。次の質問で読み込み直す）。"
+                             "0 なら下ろさない")
     parser.add_argument("--context", type=int, default=4096, help="コンテキスト長 (既定4096)")
     add_backend_arguments(parser)
     parser.add_argument("--speculative", action=argparse.BooleanOptionalAction, default=False,
@@ -84,6 +90,22 @@ def settings_from_args(args) -> SessionSettings:
         backend_options=backend_options,
         auto_tune=True, measure_machine=args.tune is not False, retune=bool(args.tune),
         rag_enabled=args.rag, extra_sources=list(args.source), web_enabled=args.web)
+
+
+@contextmanager
+def resting(session: AssistantSession, minutes: float):
+    """この中（入力待ち）が `minutes` 分続いたら、モデルをメモリから下ろす"""
+    if minutes <= 0:
+        yield
+        return
+    timer = threading.Timer(minutes * 60, session.rest)
+    timer.daemon = True
+    timer.start()
+    try:
+        yield
+    finally:
+        timer.cancel()
+        timer.join()  # ちょうど下ろしている時は、終わるまで待つ
 
 
 def main():
@@ -119,12 +141,13 @@ def main():
                          embedding_model_key=args.embedding_model,
                          enable_dense=not args.no_dense,
                          dense_min_score=args.dense_threshold,
-                         embedding_batch_threads=tuning.batch_threads)
+                         embedding_batch_threads=tuning.batch_threads, lean_embedder=True)
     if roots:
         rag.index_roots(roots)
     print(f"[Ready] 初期化 {time.time() - t0:.1f}s / indexed chunks={len(rag.chunks)}")
 
     session = AssistantSession(settings, llm, rag, registry, roots)
+    del llm  # 下ろした後に残らないよう、session だけに持たせる
     if args.project:
         try:
             session.load_project(args.project)
@@ -133,7 +156,8 @@ def main():
 
     while True:
         try:
-            user_input = input("\n[あなた] > ").strip()
+            with resting(session, args.unload_after):
+                user_input = input("\n[あなた] > ").strip()
         except (KeyboardInterrupt, EOFError):
             print("\n終了します。")
             break

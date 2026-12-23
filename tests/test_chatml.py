@@ -34,17 +34,17 @@ class TextLlama(QuietLlama):
     def _read(self, tokens):
         self.input_ids[:len(tokens)], self.n_tokens = tokens, len(tokens)
 
-    def _head(self, text):
-        known = next((head for head in self._heads if head.text == text), None)
-        if known is None:
-            self.heads_read += 1
-            known = Head(text, self._tokens(text), (ctypes.c_uint8 * 2)(1, 2))
-            self._heads = [*self._heads, known][-HEADS_KEPT:]
-        return known
+    def _read_head(self, text):
+        self.heads_read += 1
+        self._read(self._tokens(text))
+        return Head(text, self._tokens(text), (ctypes.c_uint8 * 2)(1, 2))
 
     def _restore(self, head):
+        if head.state is None and _load(head.path) is None:
+            return False
         self.restored += 1
         self._read(head.tokens)
+        return True
 
     def create_completion(self, tokens, stream, **params):
         self.prompts.append("".join(map(chr, tokens)))
@@ -70,7 +70,15 @@ def test_the_same_instructions_are_read_once():
     model = TextLlama()
     answer(model, [SYSTEM, ASK])
     answer(model, [SYSTEM, {"role": "user", "content": "別館は？"}])
-    assert (model.heads_read, model.restored) == (1, 2)
+    assert (model.heads_read, model.restored) == (1, 1)
+
+
+def test_only_a_few_instructions_are_kept():
+    model = TextLlama()
+    for number in range(HEADS_KEPT + 2):
+        answer(model, [{"role": "system", "content": f"指示{number}"}, ASK])
+    answer(model, [{"role": "system", "content": f"指示{HEADS_KEPT + 1}"}, ASK])
+    assert len(model._heads) == HEADS_KEPT and model.heads_read == HEADS_KEPT + 2
 
 
 @pytest.mark.parametrize("draft, unread", [("3階です。", ""), ("3階で", ""), ("3階です。です", "です")])
@@ -81,7 +89,7 @@ def test_a_follow_up_continues_from_the_written_answer(draft, unread):  # 途中
     order = {"role": "user", "content": "短く"}
     answer(model, [SYSTEM, ASK, {"role": "assistant", "content": draft}, order])
     assert model.prompts[-1] == before + unread + END + render([order]) + REPLY
-    assert model.restored == 1
+    assert (model.heads_read, model.restored) == (1, 0)
 
 
 def test_the_instructions_are_read_once_even_after_a_restart(tmp_path):
@@ -96,6 +104,9 @@ def test_the_instructions_are_read_once_even_after_a_restart(tmp_path):
     first.prepare(["指示A", "指示B"], tmp_path / "heads")
     second.prepare(["指示A", "指示B"], tmp_path / "heads")
     assert (first.heads_read, second.heads_read, len(second._heads)) == (2, 0, 2)
+    assert all(head.state is None for head in [*first._heads, *second._heads])  # メモリには持たない
+    answer(second, [{"role": "system", "content": "指示A"}, ASK])
+    assert second.heads_read == 0
     updated.prepare(["指示A", "指示C"], tmp_path / "heads")
     assert updated.heads_read == 1
     assert len(list((tmp_path / "heads").iterdir())) == 2  # 使わなくなった指示Bのものは残さない
@@ -108,12 +119,21 @@ def test_a_state_that_cannot_be_restored_is_read_again(tmp_path, monkeypatch):
         model.model_path, model.n_ctx = str(tmp_path / "m.gguf"), lambda: 512
     models[0].prepare(["指示A"], tmp_path)
 
-    def refuse(head):
-        raise RuntimeError("戻せません")
-
-    monkeypatch.setattr(models[1], "_restore", refuse)
+    monkeypatch.setattr(models[1], "_restore", lambda head: False)
     models[1].prepare(["指示A"], tmp_path)
     assert models[1].heads_read == 1
+
+
+def test_a_state_that_cannot_be_saved_or_disappears(tmp_path, monkeypatch):
+    (tmp_path / "m.gguf").write_bytes(b"model")
+    monkeypatch.setattr("neuracpu.llm.chatml._save", lambda path, state: False)
+    model = TextLlama()
+    model.model_path, model.n_ctx = str(tmp_path / "m.gguf"), lambda: 512
+    model.prepare(["指示A"], tmp_path)
+    assert model._heads[0].state is not None  # 残せない時は、メモリに持つ
+    model._heads[0] = model._heads[0]._replace(state=None, path=tmp_path / "消えた.head")
+    answer(model, [{"role": "system", "content": "指示A"}, ASK])
+    assert model.heads_read == 2
 
 
 def test_a_broken_state_file_is_not_used(tmp_path):
@@ -130,7 +150,7 @@ def test_a_different_answer_is_read_from_the_instructions():
     messages = [SYSTEM, ASK, {"role": "assistant", "content": "違う答え"}, {"role": "user", "content": "短く"}]
     answer(model, messages)
     assert model.prompts[-1] == render(messages) + REPLY
-    assert model.restored == 2
+    assert (model.heads_read, model.restored) == (1, 1)
 
 
 def test_without_streaming_the_whole_answer_is_returned():

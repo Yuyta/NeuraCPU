@@ -5,15 +5,12 @@
 
 - collect: 手元の資料と Web の記事を集め、見つかった資料とつながる別の資料も足し、日付の順に並べる
 - find_conflicts: 同じことなのに数の違う資料を見つけ、どれを使うかを日付と出どころで決める
-- wrong_sums: モデルが書いた式を計算し直す
 
 検索サーバー（/search の combine）と、CLI の長考（tasks/deep_qa.py）が同じものを使う。
 """
 from __future__ import annotations
 
-import ast
 import math
-import operator
 import re
 import unicodedata
 import urllib.parse
@@ -289,45 +286,3 @@ def _judge(word: str, sources: Sequence[Dict[str, Any]], a: int, b: int, value_a
     return {"word": word, "values": {str(a + 1): value_a, str(b + 1): value_b},
             "use": None if use is None else use + 1,
             "note": f"「{word}」は [{a + 1}] {value_a} と [{b + 1}] {value_b} で違う。{reason}。"}
-
-
-# --- 検算 ---------------------------------------------------------------------
-
-_OPERATORS = {ast.Add: operator.add, ast.Sub: operator.sub, ast.Mult: operator.mul, ast.Div: operator.truediv}
-
-
-def _evaluate(node: ast.AST) -> float:
-    if isinstance(node, ast.Expression):
-        return _evaluate(node.body)
-    if isinstance(node, ast.Constant) and isinstance(node.value, (int, float)):
-        return float(node.value)
-    if isinstance(node, ast.BinOp) and type(node.op) in _OPERATORS:
-        return _OPERATORS[type(node.op)](_evaluate(node.left), _evaluate(node.right))
-    if isinstance(node, ast.UnaryOp) and isinstance(node.op, ast.USub):
-        return -_evaluate(node.operand)
-    raise ValueError("四則演算だけの式ではありません")
-
-
-def wrong_sums(text: str) -> List[str]:
-    """「700円×2 + 300円 = 2,000円」のような行を計算し直し、結果が違う式だけを、正しい結果を付けて返す"""
-    wrong = []
-    plain = unicodedata.normalize("NFKC", text).replace("×", "*").replace("÷", "/").replace("−", "-")
-    for line in plain.splitlines():
-        sides = line.split("=")
-        if len(sides) < 2:
-            continue
-        expression = re.sub(r"[^\d.+*/()-]", "", sides[0].split(":")[-1].strip().lstrip("-・* ")).strip()
-        stated = re.search(r"\d[\d,]*(?:\.\d+)?", sides[-1])
-        if not stated or len(expression) > 80 or not re.search(r"\d\)*[+*/-]+\(*\d", expression):
-            continue
-        try:
-            value = _evaluate(ast.parse(expression, mode="eval"))
-        except (SyntaxError, ValueError, ZeroDivisionError, OverflowError, RecursionError):
-            continue
-        # 割り算は丸めて書くことがあるので、書かれた桁までが合っていればよい
-        number = stated.group().replace(",", "")
-        digits = len(number.partition(".")[2])
-        if abs(value - float(number)) > 0.5001 * 10 ** -digits or ("/" not in expression and abs(value - float(number)) > 1e-6):
-            shown = f"{value:.2f}".rstrip("0").rstrip(".")
-            wrong.append(f"{expression.replace('*', '×').replace('/', '÷')} = {shown}")
-    return wrong

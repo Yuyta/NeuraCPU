@@ -32,7 +32,8 @@ HEADS_KEPT = 4  # 控えておく指示文の数
 class Head(NamedTuple):
     text: str
     tokens: List[int]
-    state: Any
+    state: Any  # 読んだ直後の状態（60 MB ほど）。ファイルに残せた時は None にして、使う時に読む
+    path: Optional[Path] = None
 
 
 def render(messages: Sequence[Dict[str, str]]) -> str:
@@ -68,19 +69,15 @@ class QuietLlama(Llama):
                  for system in systems}
         told = False
         for text in missing:
-            state = _load(folder / names[text])
-            if state is not None:
-                head = Head(text, self._tokens(text), state)
-                try:
-                    self._restore(head)
-                    self._heads = [*self._heads, head][-HEADS_KEPT:]
-                    continue
-                except RuntimeError:
-                    pass  # 読み込みの設定（load_options）が変わると戻せない。読み直して残し直す
-            if not told:
-                print("[LLM] 指示文を読んでいます（このモデルを初めて使う時だけ、20 秒ほど）")
-                told = True
-            _save(folder / names[text], self._head(text).state)
+            head = Head(text, self._tokens(text), None, folder / names[text])
+            if not self._restore(head):
+                if not told:
+                    print("[LLM] 指示文を読んでいます（このモデルを初めて使う時だけ、20 秒ほど）")
+                    told = True
+                read = self._read_head(text)
+                if not _save(head.path, read.state):
+                    head = read
+            self._heads = [*self._heads, head][-HEADS_KEPT:]
         for old in folder.glob(f"{model}-*.head"):  # 指示文かモデルが変わる前のもの
             if old.name not in names.values():
                 old.unlink(missing_ok=True)
@@ -124,17 +121,18 @@ class QuietLlama(Llama):
         text = render(messages) + REPLY
         if messages[0]["role"] != "system":
             return self._tokens(text)
-        head = self._head(head_text(messages[0]["content"]))
-        if not text.startswith(head.text):
+        start = head_text(messages[0]["content"])
+        if not text.startswith(start):
             return self._tokens(text)
-        self._restore(head)
-        return [*head.tokens, *self._tokens(text[len(head.text):])]
+        known = next((head for head in self._heads if head.text == start), None)
+        self._heads = [head for head in self._heads if head is not known]
+        if known is None or not self._restore(known):
+            known = self._read_head(start)
+        self._heads = [*self._heads, known][-HEADS_KEPT:]
+        return [*known.tokens, *self._tokens(text[len(start):])]
 
-    def _head(self, text: str) -> Head:
-        for index, head in enumerate(self._heads):
-            if head.text == text:
-                self._heads.append(self._heads.pop(index))
-                return head
+    def _read_head(self, text: str) -> Head:
+        """指示文を読み、その直後の状態を控える"""
         tokens = self._tokens(text)
         self.reset()
         self.eval(tokens)
@@ -142,17 +140,19 @@ class QuietLlama(Llama):
         state = (ctypes.c_uint8 * size)()
         if llama_cpp.llama_state_seq_get_data(self.ctx, state, size, 0) == 0:
             raise RuntimeError("読んだ状態を控えられません")
-        self._heads = [*self._heads, Head(text, tokens, state)][-HEADS_KEPT:]
-        return self._heads[-1]
+        return Head(text, tokens, state)
 
-    def _restore(self, head: Head) -> None:
+    def _restore(self, head: Head) -> bool:
+        """指示文を読んだ直後に戻す。ファイルが無いか、読み込みの設定（load_options）が変わっていれば戻せない"""
+        state = head.state if head.state is not None else _load(head.path)
         self._ctx.kv_cache_clear()
         self.reset()
-        if llama_cpp.llama_state_seq_set_data(self.ctx, head.state, len(head.state), 0) == 0:
-            raise RuntimeError("控えた状態に戻せません")
+        if state is None or llama_cpp.llama_state_seq_set_data(self.ctx, state, len(state), 0) == 0:
+            return False
         self.input_ids[:len(head.tokens)] = head.tokens
         self.n_tokens = len(head.tokens)
         self._requires_eval = True
+        return True
 
 
 def _load(path: Path) -> Any:
@@ -166,12 +166,14 @@ def _load(path: Path) -> Any:
     return (ctypes.c_uint8 * (len(data) - 32)).from_buffer_copy(data, 32)
 
 
-def _save(path: Path, state: Any) -> None:
-    """残せなくても続ける（次の起動でまた読む）"""
+def _save(path: Path, state: Any) -> bool:
+    """残せなくても続ける（控えをメモリに持ち、次の起動でまた読む）"""
     try:
         path.parent.mkdir(parents=True, exist_ok=True)
         temporary = path.with_suffix(f".{os.getpid()}.tmp")
         temporary.write_bytes(hashlib.sha256(state).digest() + bytes(state))
         os.replace(temporary, path)
+        return True
     except OSError as exc:
         print(f"[LLM] 指示文の状態を保存できません: {exc}")
+        return False
