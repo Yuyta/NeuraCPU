@@ -89,6 +89,18 @@ def _mixes_units(line: str) -> bool:
     return False
 
 
+def _equations(text: str) -> List[str]:
+    """式を1つずつに分ける。「2026 - 2015 = 11年、2026 - 2009 = 17年」は2つの式"""
+    found: List[str] = []
+    for line in text.splitlines():
+        parts = re.split(r"[、。;]", line)
+        if sum("=" in part for part in parts) > 1:
+            found += parts
+        else:
+            found.append(line)
+    return [part for part in found if "=" in part]
+
+
 def _wrong_time(left: str, right: str) -> Optional[str]:
     """時間の入った式の誤り。合っているか、確かめられなければ空。時間の式でなければ None"""
     clocks, stated = len(_clocks(left)), _TIME.search(right)
@@ -108,10 +120,8 @@ def wrong_sums(text: str) -> List[str]:
     """「700円×2 + 300円 = 2,000円」のような行を計算し直し、結果が違う式だけを、正しい結果を付けて返す"""
     wrong = []
     plain = unicodedata.normalize("NFKC", text).replace("×", "*").replace("÷", "/").replace("−", "-")
-    for line in _LABEL.sub("", plain).splitlines():
+    for line in _equations(_LABEL.sub("", plain)):
         sides = line.split("=")
-        if len(sides) < 2:
-            continue
         # 前置きと箇条書きの印を外す。「計算: -5 + 8」のマイナスは残す
         left = re.sub(r"^[^\d(]*?(?::\s*(?=-\d)|(?=[\d(]))", "", sides[0]).strip()
         expression, value = _calculate(left.split(":")[-1] if not _TIME.search(left) else left)
@@ -136,7 +146,7 @@ def wrong_sums(text: str) -> List[str]:
 def wrong_end_time(question: str, draft: str, answer: str) -> Optional[str]:
     """始まる時刻から終わる時刻を聞く質問で、メモの「30 + 60 = 90」（分）と答えの時刻が合わなければ、正しい式を返す"""
     question, draft, answer = (unicodedata.normalize("NFKC", text) for text in (question, draft, answer))
-    starts, sums = _clocks(question), [line for line in _LABEL.sub("", draft).splitlines() if "=" in line]
+    starts, sums = _clocks(question), _equations(_LABEL.sub("", draft))
     if len(starts) != 1 or not _ASKS_END.search(question) or not sums or _clocks(sums[-1]):
         return None
     left = re.sub(r"^[^\d]*:", "", sums[-1].split("=")[0])
