@@ -1,6 +1,7 @@
 """拡張の入口（モデル一覧、バックエンド、タスク、コマンド）が約束どおりに働くことを固定する。"""
 import json
 import threading
+import time
 from http.server import BaseHTTPRequestHandler, HTTPServer
 
 import pytest
@@ -184,6 +185,20 @@ def test_embedder_batch_threads_are_opt_in(monkeypatch, tmp_path):
     assert limited.embedding_id == plain.embedding_id  # 埋め込みは同じなので、索引は作り直さない
 
 
+def test_lean_embedder_is_opt_in(monkeypatch, tmp_path):
+    single_embedder = pytest.importorskip("neuracpu.single_embedder")
+    from neuracpu import rag_engine
+
+    monkeypatch.setattr(rag_engine, "Llama", lambda **kwargs: ("ふつう", kwargs))
+    monkeypatch.setattr(single_embedder, "SingleEmbedder", lambda **kwargs: ("1文ずつ", kwargs))
+    monkeypatch.setattr(rag_engine, "get_model_path", lambda key: tmp_path / "m.gguf")
+    plain = rag_engine.LocalRAGEngine(cache_file=tmp_path / "a.npz")
+    lean = rag_engine.LocalRAGEngine(cache_file=tmp_path / "a.npz", lean_embedder=True)
+    (usual, options), (single, lean_options) = plain._init_embedder(), lean._init_embedder()
+    assert (usual, single) == ("ふつう", "1文ずつ") and options == {"embedding": True, **lean_options}
+    assert lean.embedding_id == plain.embedding_id  # 値は同じなので、索引は作り直さない
+
+
 @pytest.mark.parametrize("url", ["http://127.0.0.1:8080/v1", "http://localhost:11434/v1", "http://[::1]:8080/v1"])
 def test_loopback_servers_are_allowed(url):
     assert require_loopback(url + "/") == url
@@ -314,7 +329,7 @@ def test_custom_task_is_selected_by_prefix_and_by_match(session):
 
 def test_model_generation_overrides_apply(session, catalog):
     model_manager.register_model("tuned", path="x.gguf", generation={"temperature": 0.7, "top_p": 0.8})
-    session.model_name = "tuned"
+    session.model_name, session.llm = "tuned", FakeLLM()
     session.generate([{"role": "user", "content": "hi"}], temperature=0.55)
     assert session.llm.calls[-1]["temperature"] == 0.7 and session.llm.calls[-1]["top_p"] == 0.8
 
@@ -328,6 +343,54 @@ def test_generation_failure_keeps_history(session):
     session.llm = Broken()
     assert run_request("質問", session) is None
     assert session.history == [] and session.last_response == ""
+
+
+def test_models_leave_memory_while_idle(session, monkeypatch):
+    from neuracpu import cli, session as session_module
+
+    closed = []
+
+    class Closable(FakeLLM):
+        def close(self):
+            closed.append(self)
+
+    monkeypatch.setattr(session_module, "load_model", lambda settings, model=None: Closable("読み込み直した答え"))
+    session.llm, session.rag.embedding_model, session._reranker = Closable(), Closable(), Closable()
+    with cli.resting(session, 0):
+        time.sleep(0.05)
+    with cli.resting(session, 60):  # すぐに入力があれば、下ろさない
+        pass
+    assert closed == []
+    with cli.resting(session, 0.0001):
+        time.sleep(0.3)
+    assert len(closed) == 3 and session.rag.embedding_model is None and session._reranker is None
+    assert session.generate([{"role": "user", "content": "hi"}], temperature=0) == "読み込み直した答え"
+
+
+def test_a_model_that_cannot_be_loaded_again_is_reported(session, monkeypatch):
+    from neuracpu import session as session_module
+
+    def gone(settings, model=None):
+        raise FileNotFoundError("no file")
+
+    said = []
+    monkeypatch.setattr(session_module, "load_model", gone)
+    session.emit = lambda *parts, **_: said.append(" ".join(map(str, parts)))
+    session.rest()
+    assert session.generate([{"role": "user", "content": "hi"}], temperature=0) is None
+    assert "no file" in said[-1]
+
+
+def test_reloading_uses_the_tuned_threads(monkeypatch):
+    from neuracpu import machine, session as session_module
+
+    configs, measured = [], []
+    monkeypatch.setattr(session_module, "load_chat_model", lambda backend, config: configs.append(config) or FakeLLM())
+    monkeypatch.setattr(machine, "tune", lambda llm, key, **_: measured.append(key) or machine.Tuning(3, 7))
+    settings = SessionSettings(model="qwen-3b", threads=None, context=512, auto_tune=True, retune=True)
+    session_module.load_model(settings)
+    session_module.load_model(settings)
+    assert measured == ["qwen-3b"] and (configs[1].threads, configs[1].batch_threads) == (3, 7)
 
 
 def test_switch_model_restores_previous_on_failure(session, monkeypatch):

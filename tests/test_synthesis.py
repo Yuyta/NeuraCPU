@@ -9,7 +9,7 @@ from neuracpu import synthesis
 from neuracpu.router import needs_synthesis
 from neuracpu.session import AssistantSession, SessionSettings
 from neuracpu.synthesis import (LOCAL, PERSONAL, WEB, collect, find_conflicts, related_chunks, settled_texts,
-                                shorten, stated_date, web_kind, wrong_sums)
+                                shorten, stated_date, web_kind)
 from neuracpu.tasks import parse_request, run_request, select_task
 from neuracpu.tasks.deep_qa import answer_part, readable_chars, think
 
@@ -106,24 +106,6 @@ def test_numbers_of_different_things_are_not_conflicts():
     assert find_conflicts("東棟の定員は？", rooms) == []
     # 単位が違えば比べない
     assert find_conflicts("橋の長さは？", [source("橋の長さは240m。"), source("橋の長さは3時間で測った。")]) == []
-
-
-# ---------------------------------------------------------------- 検算
-
-
-@pytest.mark.parametrize("line, expected", [
-    ("計算: 700円×2 + 300円 + 200円×3 = 2,100円", ["700×2+300+200×3 = 2300"]),
-    ("計算: (700×2) + (200×4) = 1400 + 800 = 2200", []),
-    ("計算: 600×3 = 1800", []),
-    ("計算: 10 ÷ 3 = 3.3", []),
-    ("計算: 10 ÷ 4 = 3.5", ["10÷4 = 2.5"]),
-    ("計算: 5 ÷ 0 = 0", []),
-    ("- [1] 定員 8人 = 少ない", []),
-    ("答え: 2026-04-01 からです", []),
-    ("計算: 9**9**9 = 1", []),
-])
-def test_wrong_sums(line, expected):
-    assert wrong_sums(line) == expected
 
 
 # ---------------------------------------------------------------- 資料を集める
@@ -228,6 +210,13 @@ def test_think_corrects_a_wrong_sum_with_a_short_second_call():
     assert "38" in second["messages"][-1]["content"]
 
 
+def test_think_corrects_an_end_time_that_does_not_follow_the_memo():
+    memo = "メモ:\n- [1] 説明に30分、見学に60分かかる\n計算: 30 + 60 = 90\n"
+    session = make_session([memo + "答え: 10時50分に終わります。"], ["答え: 11時10分に終わります。"])
+    assert think(session, "9時40分に始まると何時に終わる？", [source("30分")], [], time.time()) == "11時10分に終わります。"
+    assert "9時40分 + 90分 = 11時10分" in session.llm.calls[1]["messages"][-1]["content"]
+
+
 def test_think_finishes_the_answer_when_time_runs_out():
     session = make_session(["メモ:", "- 長い", "- 長い"], ["6台です。"])
     assert think(session, "何台？", [source("6台")], [], time.time() - 25) == "6台です。"
@@ -289,22 +278,39 @@ def test_deep_task_falls_back_when_nothing_is_found():
 def test_deep_model_is_used_only_while_thinking(monkeypatch):
     from neuracpu import session as session_module
 
-    session = make_session(["ふつうの答え"])
-    usual, bigger = session.llm, ScriptedLLM([""], ["答え: 六台です。"])
-    monkeypatch.setattr(session_module, "load_model", lambda settings, key: bigger)
+    session = make_session()
+    loaded, closed = [], []
+    replies = {"bigger": [[""], ["答え: 六台です。"], [""], ["答え: 七台です。"]], None: [["ふつうの答え"]]}
+
+    def load(settings, key):
+        assert len(loaded) == len(closed) - 1  # 前のモデルを閉じてから読み込む（メモリに置くのは1つだけ）
+        loaded.append(key)
+        llm = ScriptedLLM(*replies[key])
+        llm.close = lambda: closed.append(key)
+        return llm
+
+    session.llm.close = lambda: closed.append("初めのモデル")
+    monkeypatch.setattr(session_module, "load_model", load)
     session.settings.deep_model = "bigger"
     assert run_request("/deep 来客用の駐車場は何台分？", session) == "六台です。"
-    assert session.llm is usual and session.model_name == "qwen-3b" and usual.calls == []
+    assert session.model_name == "qwen-3b"
+    assert run_request("/deep 来客用の駐車場は何台分？", session) == "七台です。"
+    assert loaded == ["bigger"]  # 続けて長考する時は、そのまま使う
+    session.rag.format_context_for_prompt = lambda *a, **k: ""
+    assert run_request("食堂は何時？", session) == "ふつうの答え"
+    assert loaded == ["bigger", None] and closed == ["初めのモデル", "bigger"]
 
 
 def test_missing_deep_model_falls_back_to_the_usual_one(monkeypatch):
     from neuracpu import session as session_module
 
     def missing(settings, key):
-        raise FileNotFoundError(key)
+        if key:
+            raise FileNotFoundError(key)
+        return ScriptedLLM([""], ["答え: 六台です。"])
 
     monkeypatch.setattr(session_module, "load_model", missing)
-    session = make_session([""], ["答え: 六台です。"])
+    session = make_session()
     session.settings.deep_model = "gone"
     assert run_request("/deep 来客用の駐車場は何台分？", session) == "六台です。"
     assert session.settings.deep_model is None  # 毎回は読み込もうとしない

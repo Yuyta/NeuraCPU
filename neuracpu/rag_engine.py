@@ -147,11 +147,12 @@ class LocalRAGEngine:
                  embedding_model_key: str = "bge-m3", enable_dense: bool = True,
                  reranker_model_key: Optional[str] = None, dense_min_score: float = 0.27,
                  chunk_size: int = 700, chunk_overlap: int = 100, chunk_align: bool = False,
-                 embedding_batch_threads: Optional[int] = None):
+                 embedding_batch_threads: Optional[int] = None, lean_embedder: bool = False):
         self.embedding_threads = max(1, int(embedding_threads))
         # 埋め込みの計算が実際に使うスレッド数。None なら llama-cpp-python の既定（全部の論理 CPU）。
         # 値を変えても埋め込みは同じなので、埋め込みの同一性には入れない
         self.embedding_batch_threads = embedding_batch_threads
+        self.lean_embedder = lean_embedder  # メモリを減らした読み込み方（single_embedder.py）。埋め込みの値は同じ
         self.embedding_model_key = embedding_model_key
         self.enable_dense = enable_dense
         self.reranker_model_key = reranker_model_key
@@ -232,11 +233,15 @@ class LocalRAGEngine:
                 raise RuntimeError("llama-cpp-python がインストールされていません")
             model_path = str(get_model_path(self.embedding_model_key))
             print(f"[RAG] 埋め込みモデル初期化中: {Path(model_path).name} (threads={self.embedding_batch_threads or '全部'})")
-            self.embedding_model = Llama(model_path=model_path, embedding=True,
-                                         n_threads=self.embedding_threads,
-                                         n_threads_batch=self.embedding_batch_threads, n_ctx=4096,
-                                         n_batch=EMBED_MAX_TOKENS, n_ubatch=EMBED_MAX_TOKENS,
-                                         verbose=False)
+            options = dict(model_path=model_path, n_threads=self.embedding_threads,
+                           n_threads_batch=self.embedding_batch_threads, n_ctx=4096,
+                           n_batch=EMBED_MAX_TOKENS, n_ubatch=EMBED_MAX_TOKENS, verbose=False)
+            if self.lean_embedder:
+                from .single_embedder import SingleEmbedder
+
+                self.embedding_model = SingleEmbedder(**options)
+            else:
+                self.embedding_model = Llama(embedding=True, **options)
             tokenizer = get_tokenizer_path(self.embedding_model_key)
             if tokenizer is not None:
                 self.embedding_model.tokenize = _hf_tokenize(tokenizer)

@@ -37,10 +37,14 @@ class Evidence:
     confident: bool = False  # 短い根拠に答えがある見込みが高い
 
 
+def is_japanese(text: str) -> bool:
+    return bool(_JAPANESE.search(text))
+
+
 def _reranker_for(session: "AssistantSession", question: str) -> Any:
     """この質問で使う reranker。日本語専用のモデルなので、日本語の質問の時だけ。
     コードを丸ごと見たい時（--project）と、広く集めたい横断的な質問では使わない"""
-    if session.analyzer is not None or is_broad_question(question) or not _JAPANESE.search(question):
+    if session.analyzer is not None or is_broad_question(question) or not is_japanese(question):
         return None
     return session.get_reranker()
 
